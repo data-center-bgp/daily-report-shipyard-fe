@@ -57,7 +57,7 @@ openai_api_key = "env(OPENAI_API_KEY)"
 
 # Email testing server. Emails sent with the local dev setup are not actually sent - rather, they
 # are monitored, and you can view the emails that would have been sent from the web interface.
-[inbucket]
+[local_smtp]
 enabled = true
 # Port to use for the email testing server web interface.
 port = 54324
@@ -246,4 +246,9 @@ verify_jwt = false
 [functions.shipyard-report-keys]
 # The function checks the caller itself (Supabase Auth + an active MASTER profile),
 # so the gateway check is switched off here for the same reason as shipyard-report.
+verify_jwt = false
+
+[functions.telegram-activity-bot]
+# Called by the database (pg_net) and by Telegram, neither of which has a Supabase
+# login. The function checks its own shared secret header instead.
 verify_jwt = false
