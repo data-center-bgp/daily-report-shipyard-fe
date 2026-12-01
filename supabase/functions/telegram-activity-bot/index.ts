@@ -35,9 +35,12 @@ interface CountRow {
   user_id: number | null;
   user_name: string | null;
   role: string | null;
+  vessel_id: number | null;
+  vessel_name: string | null;
   table_name: string;
   action: string;
   n: number;
+  work_orders: string[] | null;
 }
 
 interface EventRow {
@@ -47,7 +50,28 @@ interface EventRow {
   table_name: string;
   action: string;
   description: string | null;
+  vessel_name: string | null;
+  work_order_number: string | null;
   total: number;
+}
+
+interface VesselOverview {
+  vessel_id: number;
+  vessel_name: string;
+  project_names: string | null;
+  wo_total: number;
+  wo_complete: number;
+  wd_total: number;
+  wd_avg: number | null;
+  wd_done: number;
+  wd_in_bastp: number;
+  bastp_total: number;
+  bastp_draft: number;
+  bastp_verified: number;
+  bastp_ready: number;
+  bastp_invoiced: number;
+  invoice_total: number;
+  invoice_paid: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -244,16 +268,52 @@ function groupByUser(rows: CountRow[]): UserGroup[] {
   return [...groups.values()].sort((a, b) => b.total - a.total);
 }
 
-function userBlock(group: UserGroup, maxPhrases = 6): string {
-  const phrases = group.rows
-    .slice()
-    .sort((a, b) => b.n - a.n)
-    .map((r) => countPhrase(r.table_name, r.action, r.n));
-  const shown = phrases.slice(0, maxPhrases);
-  if (phrases.length > maxPhrases) shown.push(`${phrases.length - maxPhrases} more kinds`);
+// "WO 12/..., 14/... +3 more": which work orders the actions were on.
+function workOrderText(numbers: string[], shown = 2): string {
+  if (numbers.length === 0) return "";
+  const list = numbers.slice(0, shown).join(", ");
+  const rest = numbers.length > shown ? ` +${numbers.length - shown} more` : "";
+  return ` · WO ${esc(list)}${esc(rest)}`;
+}
+
+// One user: their total, then per vessel what they did and on which work orders.
+function userBlock(group: UserGroup, maxVessels = 6, maxPhrases = 4): string {
   const role = group.role ? ` (${esc(group.role)})` : "";
   const noun = group.total === 1 ? "action" : "actions";
-  return `<b>${esc(group.name)}</b>${role} · ${group.total} ${noun}\n${esc(shown.join(", "))}`;
+  const lines = [`<b>${esc(group.name)}</b>${role} · ${group.total} ${noun}`];
+
+  interface PerVessel {
+    name: string | null;
+    total: number;
+    rows: CountRow[];
+    workOrders: Set<string>;
+  }
+  const perVessel = new Map<string, PerVessel>();
+  for (const row of group.rows) {
+    const key = row.vessel_id != null ? `v:${row.vessel_id}` : "none";
+    let entry = perVessel.get(key);
+    if (!entry) {
+      entry = { name: row.vessel_name, total: 0, rows: [], workOrders: new Set() };
+      perVessel.set(key, entry);
+    }
+    entry.total += row.n;
+    entry.rows.push(row);
+    for (const wo of row.work_orders ?? []) entry.workOrders.add(wo);
+  }
+
+  const vessels = [...perVessel.values()].sort((a, b) => b.total - a.total);
+  for (const vessel of vessels.slice(0, maxVessels)) {
+    const phrases = vessel.rows
+      .slice()
+      .sort((a, b) => b.n - a.n)
+      .map((r) => countPhrase(r.table_name, r.action, r.n));
+    const shown = phrases.slice(0, maxPhrases);
+    if (phrases.length > maxPhrases) shown.push(`${phrases.length - maxPhrases} more kinds`);
+    const title = vessel.name ? `🚢 <b>${esc(vessel.name)}</b>` : "General";
+    lines.push(`${title}${workOrderText([...vessel.workOrders])}\n${esc(shown.join(", "))}`);
+  }
+  if (vessels.length > maxVessels) lines.push(`${vessels.length - maxVessels} more vessels`);
+  return lines.join("\n");
 }
 
 async function eventBlock(admin: Admin, logId: number): Promise<string | null> {
@@ -272,10 +332,25 @@ async function eventBlock(admin: Admin, logId: number): Promise<string | null> {
     role = profile?.role ?? null;
   }
 
+  // Which vessel, work order and work detail this was about (all may be empty,
+  // e.g. for master data).
+  const { data: context } = await admin.rpc("telegram_event_context", { p_id: logId });
+  const ctx = Array.isArray(context) ? context[0] : context;
+
   const what =
     log.description ?? `${VERBS[log.action] ?? log.action} ${log.table_name.replace(/_/g, " ")} #${log.record_id}`;
   const who = `<b>${esc(log.user_name ?? "Unknown user")}</b>${role ? ` (${esc(role)})` : ""}`;
-  return `${ICONS[log.action] ?? "•"} ${who}\n${esc(clip(what, 500))}\n<i>${fmtTime(log.created_at)} WIB</i>`;
+
+  const lines = [`${ICONS[log.action] ?? "•"} ${who}`, esc(clip(what, 500))];
+  if (ctx?.vessel_name) {
+    lines.push(`🚢 <b>${esc(ctx.vessel_name)}</b>${ctx.work_order_number ? ` · WO ${esc(ctx.work_order_number)}` : ""}`);
+  }
+  // The log text often already names the work detail; only add it when it doesn't.
+  if (ctx?.work_detail && !what.toLowerCase().includes(String(ctx.work_detail).toLowerCase().slice(0, 25))) {
+    lines.push(`🔧 ${esc(clip(ctx.work_detail, 160))}`);
+  }
+  lines.push(`<i>${fmtTime(log.created_at)} WIB</i>`);
+  return lines.join("\n");
 }
 
 async function digestBlocks(admin: Admin): Promise<{ blocks: string[]; maxId: number } | null> {
@@ -290,22 +365,75 @@ async function digestBlocks(admin: Admin): Promise<{ blocks: string[]; maxId: nu
   const last = fmtTime(rows[0].last_at);
   const window = first === last ? `${first} WIB` : `${first} to ${last} WIB`;
 
-  const blocks = [`<b>Activity</b> · ${window} · ${total} ${total === 1 ? "action" : "actions"}`];
+  const vesselCount = new Set(rows.filter((r) => r.vessel_id != null).map((r) => r.vessel_id)).size;
+  const vesselText = vesselCount > 0 ? ` · ${vesselCount} ${vesselCount === 1 ? "vessel" : "vessels"}` : "";
+  const blocks = [`<b>Activity</b> · ${window} · ${total} ${total === 1 ? "action" : "actions"}${vesselText}`];
   for (const group of groups) blocks.push(userBlock(group));
   return { blocks, maxId: rows[0].max_id };
 }
 
+// "▓▓▓▓░░░░░░ 39%": a progress bar that still reads as a number.
+function bar(percent: number): string {
+  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+  const filled = Math.round(clamped / 10);
+  return `${"▓".repeat(filled)}${"░".repeat(10 - filled)} ${clamped}%`;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+// Where a vessel stands overall: work orders -> work details -> BASTP -> invoices,
+// plus who touched it today.
+function vesselBlock(overview: VesselOverview, today: { total: number; users: Set<string> }): string {
+  const lines = [`🚢 <b>${esc(overview.vessel_name)}</b>`];
+  if (overview.project_names) lines.push(esc(clip(overview.project_names, 90)));
+
+  const names = [...today.users];
+  const who = names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
+  lines.push(`Today: ${plural(today.total, "action", "actions")}${who ? ` by ${esc(who)}` : ""}`);
+
+  if (overview.wd_total > 0) {
+    lines.push(bar(overview.wd_avg ?? 0));
+  }
+  lines.push(
+    `Work: ${plural(overview.wo_total, "work order", "work orders")} (${overview.wo_complete} complete) · ` +
+      `${plural(overview.wd_total, "work detail", "work details")}, ${overview.wd_done} done`,
+  );
+
+  if (overview.bastp_total > 0) {
+    const parts = [
+      [overview.bastp_draft, "draft"],
+      [overview.bastp_verified, "verified"],
+      [overview.bastp_ready, "ready for invoice"],
+      [overview.bastp_invoiced, "invoiced"],
+    ]
+      .filter(([n]) => (n as number) > 0)
+      .map(([n, label]) => `${n} ${label}`);
+    const inBastp = overview.wd_done > 0 ? ` · ${overview.wd_in_bastp} of ${overview.wd_done} done work details are in a BASTP` : "";
+    lines.push(`BASTP: ${overview.bastp_total} (${parts.join(", ")})${inBastp}`);
+  } else {
+    lines.push("BASTP: none yet");
+  }
+
+  lines.push(
+    overview.invoice_total > 0
+      ? `Invoices: ${overview.invoice_total} (${overview.invoice_paid} paid)`
+      : "Invoices: none yet",
+  );
+  return lines.join("\n");
+}
+
 async function dailyBlocks(admin: Admin, now: Date): Promise<string[]> {
   const from = wibDayStart(now);
-  const [today, yesterday, events] = await Promise.all([
+  const [today, yesterday, events, overview] = await Promise.all([
     admin.rpc("telegram_activity_counts", { p_from: from.toISOString(), p_to: now.toISOString() }),
     admin.rpc("telegram_activity_counts", {
       p_from: new Date(from.getTime() - DAY_MS).toISOString(),
       p_to: new Date(now.getTime() - DAY_MS).toISOString(),
     }),
     admin.rpc("telegram_important_events", { p_from: from.toISOString(), p_to: now.toISOString(), p_limit: 30 }),
+    admin.rpc("telegram_vessel_overview", { p_from: from.toISOString(), p_to: now.toISOString() }),
   ]);
-  for (const result of [today, yesterday, events]) {
+  for (const result of [today, yesterday, events, overview]) {
     if (result.error) throw new Error(`Summary query failed: ${result.error.message}`);
   }
 
@@ -323,6 +451,31 @@ async function dailyBlocks(admin: Admin, now: Date): Promise<string[]> {
     `${header}\n${total} actions from ${groups.length} ${groups.length === 1 ? "user" : "users"} (same time yesterday: ${before})`,
   ];
 
+  // Vessels: busiest first, each with its overall picture.
+  const perVessel = new Map<number, { total: number; users: Set<string> }>();
+  for (const row of rows) {
+    if (row.vessel_id == null) continue;
+    const entry = perVessel.get(row.vessel_id) ?? { total: 0, users: new Set<string>() };
+    entry.total += row.n;
+    if (row.user_name) entry.users.add(row.user_name);
+    perVessel.set(row.vessel_id, entry);
+  }
+  const vessels = ((overview.data ?? []) as VesselOverview[])
+    .filter((v) => perVessel.has(v.vessel_id))
+    .sort((a, b) => (perVessel.get(b.vessel_id)?.total ?? 0) - (perVessel.get(a.vessel_id)?.total ?? 0));
+
+  if (vessels.length > 0) {
+    const MAX_VESSELS = 12;
+    blocks.push(`<b>Vessels updated today</b> (${vessels.length})`);
+    for (const vessel of vessels.slice(0, MAX_VESSELS)) {
+      blocks.push(vesselBlock(vessel, perVessel.get(vessel.vessel_id) ?? { total: 0, users: new Set() }));
+    }
+    if (vessels.length > MAX_VESSELS) {
+      blocks.push(`${vessels.length - MAX_VESSELS} more vessels with activity today`);
+    }
+  }
+
+  blocks.push("<b>By user</b>");
   const MAX_USERS = 15;
   for (const group of groups.slice(0, MAX_USERS)) blocks.push(userBlock(group));
   if (groups.length > MAX_USERS) {
@@ -335,7 +488,8 @@ async function dailyBlocks(admin: Admin, now: Date): Promise<string[]> {
     const lines = list.map((e) => {
       const who = esc(e.user_name ?? "Unknown user");
       const what = esc(clip(e.description ?? `${e.action} ${e.table_name.replace(/_/g, " ")}`, 140));
-      return `${fmtTime(e.created_at)} · ${who}: ${what}`;
+      const where = e.vessel_name ? ` [${esc(e.vessel_name)}]` : "";
+      return `${fmtTime(e.created_at)} · ${who}: ${what}${where}`;
     });
     const extra = Number(list[0].total) - list.length;
     if (extra > 0) lines.push(`…and ${extra} more`);

@@ -5,10 +5,22 @@ account is left out (`telegram_bot_settings.excluded_user_ids`).
 
 | Message | When | What |
 |---|---|---|
-| Instant ping | right after the action | Important events only: review decisions, deletions of core records, new work orders / BASTPs / invoices / projects / plans / readiness forms, BASTP and invoice status moves. The rule is `telegram_is_important()` in the migration. |
-| Digest | every 10 minutes, only if something happened | Everything else, grouped by user (material control, progress reports, edits...). |
-| Daily summary | 16:00 WIB | Actions per user, key events, and the total at the same time yesterday. |
+| Instant ping | right after the action | Important events only, each with its vessel, work order and work detail: review decisions, deletions of core records, new work orders / BASTPs / invoices / projects / plans / readiness forms, BASTP and invoice status moves. The rule is `telegram_is_important()` in the migration. |
+| Digest | every 10 minutes, only if something happened | Everything else, grouped by user and then by vessel, with the work orders the actions were on. |
+| Daily summary | 16:00 WIB | Every vessel updated that day with its overall picture (work orders, work details and average progress, BASTP, invoices), then actions per user, key events, and the total at the same time yesterday. |
 | `/summary` | on demand | The same summary, for today so far. |
+
+## Which vessel an action belongs to
+
+`telegram_log_context()` traces each log row to a vessel from the record it points at: work
+details, progress reports, verifications and material control via their work order; BASTP,
+projects and readiness forms directly; invoices via their BASTP; plans via the plan. A row whose
+record was removed falls back to the ids inside the logged JSON. Master data (materials) has no vessel.
+
+`telegram_vessel_overview()` builds the per-vessel picture in the daily summary. Scope: the
+project(s) whose work orders were touched that day, or the vessel's latest project if it was only
+touched through a BASTP or invoice. Progress follows the Project page: a work order is the average
+of its active work details' latest report (0 when none), and "done" means 100%.
 
 ## How it fits together
 
