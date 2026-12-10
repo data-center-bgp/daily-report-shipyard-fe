@@ -1353,9 +1353,8 @@ export default function ManageInvoice() {
               </>
             ) : (
               <>
-                <AlertTriangle className="w-4 h-4 text-yellow-600 flex-shrink-0" />
                 <span className="text-sm text-blue-800">
-                  No Form Penawaran uploaded yet
+                  No Form Penawaran uploaded (optional)
                 </span>
               </>
             )}

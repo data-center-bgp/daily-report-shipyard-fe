@@ -28,7 +28,6 @@ import {
   ClipboardList,
 } from "lucide-react";
 import CompletedWorkDetails from "./CompletedWorkDetails";
-import FormPenawaranMissingBadge from "./FormPenawaranMissingBadge";
 import { PageSkeleton } from "../common/Skeleton";
 
 type PageTab = "records" | "completedWork";
@@ -182,7 +181,8 @@ export default function BASTP() {
       bastps.forEach(async (bastp) => {
         // A fresh-water-only BASTP has no work details, so there is nothing
         // to verify and no materials to submit: it goes straight to VERIFIED,
-        // then to READY_FOR_INVOICE once the Form Penawaran is uploaded.
+        // then straight on to READY_FOR_INVOICE. (The Form Penawaran upload
+        // is optional and no longer part of this gate.)
         const isFreshWaterOnlyBastp =
           (bastp.bastp_work_details ?? []).length === 0 &&
           isFreshWaterOnly(
@@ -200,11 +200,7 @@ export default function BASTP() {
           return;
         }
 
-        if (
-          isFreshWaterOnlyBastp &&
-          bastp.status === "VERIFIED" &&
-          bastp.form_penawaran_storage_path
-        ) {
+        if (isFreshWaterOnlyBastp && bastp.status === "VERIFIED") {
           await supabase
             .from("bastp")
             .update({
@@ -261,9 +257,9 @@ export default function BASTP() {
           }
         }
 
-        // 2. If every non-cancelled work detail has its materials submitted
-        // and the Form Penawaran has been uploaded, status VERIFIED ->
-        // READY_FOR_INVOICE
+        // 2. If every non-cancelled work detail has its materials submitted,
+        // status VERIFIED -> READY_FOR_INVOICE. The Form Penawaran is
+        // optional and does not gate this.
         if (
           bastp.status === "VERIFIED" &&
           bastp.bastp_work_details &&
@@ -277,9 +273,8 @@ export default function BASTP() {
             relevantDetails.every(
               (bwd: any) => bwd.materials_status === "SUBMITTED",
             );
-          const formPenawaranUploaded = !!bastp.form_penawaran_storage_path;
 
-          if (allMaterialsSubmitted && formPenawaranUploaded) {
+          if (allMaterialsSubmitted) {
             await supabase
               .from("bastp")
               .update({
@@ -724,11 +719,6 @@ export default function BASTP() {
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div className="flex flex-col items-start gap-1.5">
                         {getStatusBadge(bastp.status)}
-                        {(bastp.status === "DRAFT" ||
-                          bastp.status === "VERIFIED") &&
-                          !bastp.form_penawaran_storage_path && (
-                            <FormPenawaranMissingBadge />
-                          )}
                       </div>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">

@@ -65,8 +65,8 @@ export const financeTopics: GuideTopic[] = [
   },
   {
     id: "bastp-materials",
-    title: "Submit material dan penawaran agar BASTP siap di-invoice",
-    summary: "Material control untuk setiap work detail, lalu PDF Form Penawaran.",
+    title: "Submit material agar BASTP siap di-invoice",
+    summary: "Material control untuk setiap work detail. PDF Form Penawaran bersifat opsional.",
     group: "finance",
     roles: ["MASTER", "PPIC", "PRODUCTION", "ADMIN"],
     before: "BASTP berstatus Draft atau Verified. Setelah itu BASTP terkunci.",
@@ -90,19 +90,18 @@ export const financeTopics: GuideTopic[] = [
           "Jika Anda tidak menambahkan apa pun, aplikasi meminta Anda mengonfirmasi bahwa work detail itu tidak butuh material.",
       },
       {
-        title: "Kembali dan unggah Form Penawaran",
+        title: "Unggah Form Penawaran (opsional)",
         detail:
-          "Berupa PDF, maksimal 10 MB. Anda bisa melihat atau menggantinya sampai BASTP terkunci.",
+          "Berupa PDF, maksimal 10 MB. Tidak wajib: BASTP tetap bisa di-invoice tanpa file ini. Anda bisa melihat atau menggantinya sampai BASTP terkunci.",
       },
       {
         title: "Periksa statusnya",
         detail:
-          "Setelah setiap work detail aktif punya material yang sudah di-submit dan PDF sudah diunggah, BASTP menjadi Ready for invoice.",
+          "Setelah setiap work detail aktif punya material yang sudah di-submit, BASTP menjadi Ready for invoice. PDF Form Penawaran tidak ikut menentukan.",
       },
     ],
     tips: [
       "Work detail yang sudah di-submit hanya bisa diubah lagi lewat Reopen for Editing.",
-      "Badge di daftar, Form Penawaran missing, menunjukkan BASTP mana yang masih butuh PDF.",
     ],
     related: ["bastp-create", "invoice-create"],
   },

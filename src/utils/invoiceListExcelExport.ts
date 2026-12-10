@@ -317,7 +317,7 @@ export async function buildInvoiceListWorkbook(
     row.getCell(10).font = {
       bold: true,
       color: {
-        argb: bastp.form_penawaran_storage_path ? "FF166534" : "FF92400E",
+        argb: bastp.form_penawaran_storage_path ? "FF166534" : "FF6B7280",
       },
     };
   });

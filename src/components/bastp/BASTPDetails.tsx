@@ -1,4 +1,3 @@
-import FormPenawaranMissingBadge from "./FormPenawaranMissingBadge";
 import { useState, useEffect, useCallback, useRef, Fragment } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { returnTargetFrom } from "../../types/navigation";
@@ -639,10 +638,6 @@ export default function BASTPDetails() {
             </label>
             <div className="flex flex-wrap items-center gap-2">
               {getStatusBadge(bastp.status)}
-              {(bastp.status === "DRAFT" || bastp.status === "VERIFIED") &&
-                !bastp.form_penawaran_storage_path && (
-                  <FormPenawaranMissingBadge onDetailsPage />
-                )}
             </div>
           </div>
           <div>
@@ -732,7 +727,8 @@ export default function BASTPDetails() {
           </p>
         ) : (
           <p className="text-sm text-gray-600">
-            Required (PDF) before this BASTP can become ready for invoice.
+            Optional (PDF). It is not needed for this BASTP to become ready for
+            invoice.
           </p>
         )}
         {canEditBastp && (
@@ -922,24 +918,16 @@ export default function BASTPDetails() {
                 {" — this is why the BASTP hasn't moved past Draft."}
               </p>
             )}
-            {bastp.status === "VERIFIED" &&
-              (materialsCounts.draft > 0 ||
-                !bastp.form_penawaran_storage_path) && (
-                <p className="text-sm text-gray-500 mt-1">
-                  {materialsCounts.draft > 0 &&
-                    `${materialsCounts.submitted} of ${
-                      materialsCounts.submitted + materialsCounts.draft
-                    } work details have submitted materials`}
-                  {materialsCounts.cancelled > 0 &&
-                    ` • ${materialsCounts.cancelled} cancelled`}
-                  {materialsCounts.draft > 0 &&
-                    !bastp.form_penawaran_storage_path &&
-                    " • "}
-                  {!bastp.form_penawaran_storage_path &&
-                    "Form Penawaran not yet uploaded"}
-                  {" — this is why the BASTP isn't ready for invoice yet."}
-                </p>
-              )}
+            {bastp.status === "VERIFIED" && materialsCounts.draft > 0 && (
+              <p className="text-sm text-gray-500 mt-1">
+                {`${materialsCounts.submitted} of ${
+                  materialsCounts.submitted + materialsCounts.draft
+                } work details have submitted materials`}
+                {materialsCounts.cancelled > 0 &&
+                  ` • ${materialsCounts.cancelled} cancelled`}
+                {" — this is why the BASTP isn't ready for invoice yet."}
+              </p>
+            )}
           </div>
           <button
             onClick={() =>
