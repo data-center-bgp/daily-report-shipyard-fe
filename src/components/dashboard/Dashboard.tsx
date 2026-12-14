@@ -3,6 +3,8 @@ import { Link } from "react-router-dom";
 import { X } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth";
 import { useDashboardData } from "../../hooks/useDashboardData";
+import { useQuotationAttention } from "../../hooks/useQuotationAttention";
+import { formatQuotationDate } from "../../utils/quotations";
 import SearchableSelect from "../common/SearchableSelect";
 import { DashboardSkeleton } from "../common/Skeleton";
 import VesselSection from "./VesselSection";
@@ -45,7 +47,11 @@ export default function Dashboard() {
     error,
     refetch,
   } = useDashboardData();
-  const { canAccess } = useAuth();
+  const { canAccess, profile } = useAuth();
+  // The quotation card is for the people who prepare quotations. Finance only
+  // sees issued ones, so there is nothing waiting for it to chase.
+  const showQuotations = canAccess("quotations") && profile?.role !== "FINANCE";
+  const quotations = useQuotationAttention(showQuotations);
   const filterId = useId();
   // 0 means "All" for both: matches SearchableSelect's own "cleared" value.
   const [woVesselFilterId, setWoVesselFilterId] = useState<number>(0);
@@ -295,10 +301,57 @@ export default function Dashboard() {
         title="Needs attention"
         description="Across every vessel, whatever the filter below is set to."
       >
-        <div className="grid divide-y divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-white sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+        <div
+          className={`grid gap-px overflow-hidden rounded-lg border border-slate-200 bg-slate-200 ${
+            showQuotations ? "sm:grid-cols-2 lg:grid-cols-4" : "sm:grid-cols-3"
+          }`}
+        >
+          {showQuotations && (
+            <Link
+              to="/quotations"
+              aria-busy={quotations.loading}
+              className="block bg-white p-4 transition-colors hover:bg-slate-50 sm:p-5"
+            >
+              <p className="text-sm font-medium text-slate-700">
+                Quotations waiting
+              </p>
+              <p
+                className={`mt-1 text-4xl font-bold tabular-nums ${
+                  quotations.overdue > 0 ? "text-red-800" : "text-slate-900"
+                }`}
+              >
+                {quotations.loading || quotations.error
+                  ? "-"
+                  : quotations.waiting.toLocaleString()}
+              </p>
+              <p
+                className={`mt-1 text-sm underline decoration-slate-400 underline-offset-2 ${
+                  quotations.overdue > 0 ? "font-medium text-red-800" : "text-slate-600"
+                }`}
+              >
+                {quotations.error
+                  ? "Could not load. Open quotations"
+                  : quotations.loading
+                    ? "Loading"
+                    : quotations.overdue > 0
+                      ? `${quotations.overdue.toLocaleString()} docking quotation${
+                          quotations.overdue === 1 ? " is" : "s are"
+                        } overdue`
+                      : quotations.docking > 0
+                        ? `${quotations.docking.toLocaleString()} docking${
+                            quotations.nextDue
+                              ? `, next due ${formatQuotationDate(quotations.nextDue)}`
+                              : ""
+                          }`
+                        : quotations.waiting > 0
+                          ? "No docking deadline"
+                          : "Nothing waiting for a quotation"}
+              </p>
+            </Link>
+          )}
           <Link
             to="/alerts"
-            className="block p-4 transition-colors hover:bg-slate-50 sm:p-5"
+            className="block bg-white p-4 transition-colors hover:bg-slate-50 sm:p-5"
           >
             <p className="text-sm font-medium text-slate-700">
               Overdue work details
@@ -316,7 +369,7 @@ export default function Dashboard() {
           </Link>
           <Link
             to="/alerts"
-            className="block p-4 transition-colors hover:bg-slate-50 sm:p-5"
+            className="block bg-white p-4 transition-colors hover:bg-slate-50 sm:p-5"
           >
             <p className="text-sm font-medium text-slate-700">Ready to invoice</p>
             <p
@@ -356,12 +409,12 @@ export default function Dashboard() {
             return canAccess("invoices") ? (
               <Link
                 to="/invoices"
-                className="block p-4 transition-colors hover:bg-slate-50 sm:p-5"
+                className="block bg-white p-4 transition-colors hover:bg-slate-50 sm:p-5"
               >
                 {body}
               </Link>
             ) : (
-              <div className="p-4 sm:p-5">{body}</div>
+              <div className="bg-white p-4 sm:p-5">{body}</div>
             );
           })()}
         </div>

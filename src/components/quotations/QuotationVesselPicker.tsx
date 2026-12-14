@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, Search } from "lucide-react";
 import { workTypeGroup, WORK_TYPE_GROUP_STYLE } from "../../constants/workTypes";
@@ -11,6 +11,7 @@ import {
   quotationDeadline,
   type DeadlineInfo,
 } from "../../utils/quotations";
+import Pagination from "../common/Pagination";
 import { fieldClass } from "./quotationStatus";
 
 export interface PickerWorkOrder extends QuotationWorkOrder {
@@ -30,6 +31,8 @@ interface VesselGroup {
 }
 
 const COLLAPSED_COUNT = 4;
+// Vessels per page: a card is tall, so a short page keeps the scroll manageable.
+const VESSELS_PER_PAGE = 5;
 
 // The work orders that still need a quotation, grouped by vessel: PPIC usually
 // thinks "which vessel am I quoting", not "which WO number". Vessels with a
@@ -42,6 +45,8 @@ export default function QuotationVesselPicker({
   const searchId = useId();
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [page, setPage] = useState(1);
+  const listRef = useRef<HTMLDivElement>(null);
 
   const searching = search.trim() !== "";
 
@@ -109,6 +114,19 @@ export default function QuotationVesselPicker({
     0,
   );
 
+  const totalPages = Math.max(1, Math.ceil(groups.length / VESSELS_PER_PAGE));
+  const currentPage = Math.min(page, totalPages);
+  const pageGroups = groups.slice(
+    (currentPage - 1) * VESSELS_PER_PAGE,
+    currentPage * VESSELS_PER_PAGE,
+  );
+
+  // Back to the top of the list, so the new page starts where the eye is.
+  const goToPage = (next: number) => {
+    setPage(next);
+    requestAnimationFrame(() => listRef.current?.scrollIntoView({ block: "start" }));
+  };
+
   const toggle = (key: string) =>
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -133,7 +151,10 @@ export default function QuotationVesselPicker({
             type="search"
             placeholder="Vessel name or WO number"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             className={`${fieldClass} pl-9`}
           />
         </div>
@@ -160,8 +181,8 @@ export default function QuotationVesselPicker({
           </p>
         </div>
       ) : (
-        <div className="grid items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-          {groups.map((group) => {
+        <div ref={listRef} className="max-w-4xl scroll-mt-4 space-y-5">
+          {pageGroups.map((group) => {
             const open = searching || expanded.has(group.key);
             const hidden = open ? 0 : Math.max(0, group.orders.length - COLLAPSED_COUNT);
             const shown = hidden > 0 ? group.orders.slice(0, COLLAPSED_COUNT) : group.orders;
@@ -170,18 +191,18 @@ export default function QuotationVesselPicker({
               <section
                 key={group.key}
                 aria-labelledby={headingId}
-                className="overflow-hidden rounded-lg border border-slate-200 bg-white"
+                className="overflow-hidden rounded-lg border border-blue-950 bg-white"
               >
-                <header className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-4 py-3">
+                <header className="flex items-start justify-between gap-3 bg-blue-950 px-4 py-3 text-white">
                   <div className="min-w-0">
-                    <h2 id={headingId} className="break-words text-base font-semibold text-slate-900">
+                    <h2 id={headingId} className="break-words text-lg font-bold text-white">
                       {group.name}
                     </h2>
                     {group.subtitle && (
-                      <p className="break-words text-sm text-slate-600">{group.subtitle}</p>
+                      <p className="break-words text-sm text-blue-100">{group.subtitle}</p>
                     )}
                   </div>
-                  <span className="flex-shrink-0 rounded border border-slate-300 bg-white px-2 py-0.5 text-xs font-semibold tabular-nums text-slate-800">
+                  <span className="flex-shrink-0 rounded border border-blue-300 px-2 py-0.5 text-xs font-semibold tabular-nums text-white">
                     {group.orders.length} work {group.orders.length === 1 ? "order" : "orders"}
                   </span>
                 </header>
@@ -261,6 +282,12 @@ export default function QuotationVesselPicker({
               </section>
             );
           })}
+          <Pagination
+            page={currentPage}
+            totalItems={groups.length}
+            pageSize={VESSELS_PER_PAGE}
+            onPageChange={goToPage}
+          />
         </div>
       )}
     </div>
