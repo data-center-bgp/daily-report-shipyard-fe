@@ -9,6 +9,7 @@ import {
   Printer,
   RefreshCw,
   Save,
+  Trash2,
   X,
 } from "lucide-react";
 import { supabase } from "../../lib/supabase";
@@ -16,6 +17,7 @@ import { useAuth } from "../../hooks/useAuth";
 import { ActivityLogService } from "../../services/activityLogService";
 import { PageSkeleton } from "../common/Skeleton";
 import QuotationPrint from "./QuotationPrint";
+import DeleteQuotationDialog from "./DeleteQuotationDialog";
 import {
   QUOTATION_STATUS,
   dangerButton,
@@ -122,6 +124,7 @@ export default function QuotationEditor() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [showPrint, setShowPrint] = useState(false);
+  const [showDelete, setShowDelete] = useState(false);
 
   const isEditor = profile?.role === "PPIC" || profile?.role === "MASTER";
   const editable = isEditor && quotation?.status === "DRAFT";
@@ -519,6 +522,14 @@ export default function QuotationEditor() {
               >
                 <Lock className="h-4 w-4" aria-hidden="true" />
                 {busy === "issue" ? "Issuing..." : "Issue quotation"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowDelete(true)}
+                disabled={busy !== null}
+                className={dangerButton}
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" /> Delete draft
               </button>
             </>
           )}
@@ -979,6 +990,35 @@ export default function QuotationEditor() {
             </div>
           </div>
         </div>
+      )}
+
+      {showDelete && (
+        <DeleteQuotationDialog
+          quotation={{
+            id: quotation.id,
+            revision_no: quotation.revision_no,
+            quotation_number: quotation.quotation_number ?? null,
+            workOrderNumber: workOrder?.shipyard_wo_number ?? null,
+            vesselName: workOrder?.vessel?.name ?? null,
+          }}
+          onClose={() => setShowDelete(false)}
+          onDeleted={(restoredId) => {
+            setShowDelete(false);
+            if (restoredId) {
+              navigate(`/quotations/${restoredId}`, {
+                state: {
+                  message: `Revision ${quotation.revision_no} draft deleted. The issued quotation is current again.`,
+                },
+              });
+            } else {
+              navigate("/quotations", {
+                state: {
+                  message: "Draft deleted. The work order is back in Waiting for a quotation.",
+                },
+              });
+            }
+          }}
+        />
       )}
     </div>
   );

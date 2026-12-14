@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { AlertTriangle, ClipboardList, Plus, RefreshCw, Search } from "lucide-react";
+import { AlertTriangle, ClipboardList, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../hooks/useAuth";
 import { PageSkeleton } from "../common/Skeleton";
 import Pagination from "../common/Pagination";
+import DeleteQuotationDialog, { type DeletableQuotation } from "./DeleteQuotationDialog";
 import {
   QUOTATION_STATUS,
   QUOTATION_STATUS_ORDER,
@@ -64,6 +65,7 @@ export default function QuotationsList() {
   const [statusFilter, setStatusFilter] = useState<QuotationStatus | "">("");
   const [page, setPage] = useState(1);
   const [message, setMessage] = useState<string | null>(null);
+  const [toDelete, setToDelete] = useState<DeletableQuotation | null>(null);
 
   const navigate = useNavigate();
   const location = useLocation();
@@ -441,17 +443,24 @@ export default function QuotationsList() {
                 <caption className="sr-only">Quotations, newest first</caption>
                 <thead className="bg-slate-50">
                   <tr>
-                    {["Quotation", "Work order", "Vessel", "Date", "Status", "Total (Rp)", "Prepared by"].map(
-                      (heading) => (
-                        <th
-                          key={heading}
-                          scope="col"
-                          className="px-4 py-3 text-left text-sm font-semibold text-slate-700"
-                        >
-                          {heading}
-                        </th>
-                      ),
-                    )}
+                    {[
+                      "Quotation",
+                      "Work order",
+                      "Vessel",
+                      "Date",
+                      "Status",
+                      "Total (Rp)",
+                      "Prepared by",
+                      ...(isEditor ? [""] : []),
+                    ].map((heading, i) => (
+                      <th
+                        key={heading || i}
+                        scope="col"
+                        className="px-4 py-3 text-left text-sm font-semibold text-slate-700"
+                      >
+                        {heading || <span className="sr-only">Actions</span>}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 bg-white">
@@ -502,6 +511,29 @@ export default function QuotationsList() {
                         <td data-label="Prepared by" className="px-4 py-3 text-sm text-slate-700">
                           {q.author?.name ?? "-"}
                         </td>
+                        {isEditor && (
+                          <td data-label="Actions" className="px-4 py-3">
+                            {q.status === "DRAFT" && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setToDelete({
+                                    id: q.id,
+                                    revision_no: q.revision_no,
+                                    quotation_number: q.quotation_number,
+                                    workOrderNumber: q.work_order?.shipyard_wo_number ?? null,
+                                    vesselName: q.work_order?.vessel?.name ?? null,
+                                  });
+                                }}
+                                aria-label={`Delete draft ${q.quotation_number || `#${q.id}`}`}
+                                className={secondaryButton}
+                              >
+                                <Trash2 className="h-4 w-4" aria-hidden="true" /> Delete
+                              </button>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
@@ -518,6 +550,22 @@ export default function QuotationsList() {
           onPageChange={setPage}
         />
       </section>
+
+      {toDelete && (
+        <DeleteQuotationDialog
+          quotation={toDelete}
+          onClose={() => setToDelete(null)}
+          onDeleted={(restoredId) => {
+            setToDelete(null);
+            setMessage(
+              restoredId
+                ? "Revision draft deleted. The issued quotation is current again."
+                : "Draft deleted. The work order is back in Waiting for a quotation.",
+            );
+            fetchAll();
+          }}
+        />
+      )}
     </div>
   );
 }

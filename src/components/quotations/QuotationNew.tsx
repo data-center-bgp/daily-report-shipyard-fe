@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowLeft, FilePlus2, Search } from "lucide-react";
+import { ArrowLeft, FilePlus2 } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import { useAuth } from "../../hooks/useAuth";
 import { ActivityLogService } from "../../services/activityLogService";
@@ -19,7 +19,8 @@ import {
   quotationDeadline,
   describeDeadline,
 } from "../../utils/quotations";
-import { fieldClass, primaryButton, secondaryButton } from "./quotationStatus";
+import { primaryButton, secondaryButton } from "./quotationStatus";
+import QuotationVesselPicker, { type PickerWorkOrder } from "./QuotationVesselPicker";
 
 const PAGE_SHELL = "mx-auto w-full max-w-[96rem] px-4 py-5 sm:px-6 lg:px-8 lg:py-8";
 
@@ -27,6 +28,9 @@ const WO_SELECT = `
   id, shipyard_wo_number, customer_wo_number, work_type, created_at,
   vessel:vessel_id ( id, name, type, company )
 `;
+
+// The picker also shows how many active work details each work order has.
+const PICKER_SELECT = `${WO_SELECT}, work_details ( count )`;
 
 // The header copied from the vessel's last quotation, so PPIC does not retype
 // the owner, address and vessel details every time. The notes are not copied:
@@ -50,7 +54,6 @@ export default function QuotationNew() {
   const workOrderId = Number(params.get("workOrder")) || null;
   const navigate = useNavigate();
   const { profile } = useAuth();
-  const searchId = useId();
   // Only PPIC and MASTER start quotations. The database refuses everyone else,
   // so the picker is not offered to them at all.
   const canCreate = profile?.role === "PPIC" || profile?.role === "MASTER";
@@ -58,10 +61,9 @@ export default function QuotationNew() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [candidates, setCandidates] = useState<QuotationWorkOrder[]>([]);
+  const [candidates, setCandidates] = useState<PickerWorkOrder[]>([]);
   const [selected, setSelected] = useState<QuotationWorkOrder | null>(null);
   const [detailCount, setDetailCount] = useState<number | null>(null);
-  const [search, setSearch] = useState("");
 
   const load = useCallback(async () => {
     if (!canCreate) {
@@ -106,13 +108,21 @@ export default function QuotationNew() {
       } else {
         const { data, error: listError } = await supabase
           .from("work_order")
-          .select(WO_SELECT)
+          .select(PICKER_SELECT)
           .is("deleted_at", null)
+          .is("work_details.deleted_at", null)
+          .is("work_details.cancelled_at", null)
           .order("created_at", { ascending: false })
           .limit(400);
         if (listError) throw listError;
+        type PickerRow = QuotationWorkOrder & { work_details: { count: number }[] | null };
         setCandidates(
-          ((data ?? []) as unknown as QuotationWorkOrder[]).filter((wo) => !taken.has(wo.id)),
+          ((data ?? []) as unknown as PickerRow[])
+            .filter((wo) => !taken.has(wo.id))
+            .map(({ work_details, ...wo }) => ({
+              ...wo,
+              detail_count: work_details?.[0]?.count ?? 0,
+            })),
         );
       }
     } catch (err) {
@@ -126,17 +136,6 @@ export default function QuotationNew() {
   useEffect(() => {
     load();
   }, [load]);
-
-  const filtered = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    if (!needle) return candidates;
-    return candidates.filter(
-      (wo) =>
-        wo.shipyard_wo_number.toLowerCase().includes(needle) ||
-        (wo.customer_wo_number ?? "").toLowerCase().includes(needle) ||
-        (wo.vessel?.name ?? "").toLowerCase().includes(needle),
-    );
-  }, [candidates, search]);
 
   const createDraft = async () => {
     if (!selected || !profile) return;
@@ -346,62 +345,12 @@ export default function QuotationNew() {
       <header>
         <h1 className="text-2xl font-bold text-slate-900 sm:text-3xl">New quotation</h1>
         <p className="mt-1 text-sm text-slate-600 sm:text-base">
-          Choose the work order to quote. Work orders that already have a quotation are not
-          listed.
+          Pick a vessel, then the work order to quote. Work orders that already have a quotation
+          are not listed.
         </p>
       </header>
       {errorBanner}
-      <form role="search" onSubmit={(e) => e.preventDefault()} className="max-w-xl">
-        <label htmlFor={searchId} className="mb-1 block text-sm font-medium text-slate-700">
-          Search work orders
-        </label>
-        <div className="relative">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-600"
-            aria-hidden="true"
-          />
-          <input
-            id={searchId}
-            type="search"
-            placeholder="WO number or vessel"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className={`${fieldClass} pl-9`}
-          />
-        </div>
-      </form>
-      {filtered.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-slate-300 bg-white px-4 py-12 text-center">
-          <p className="text-sm font-medium text-slate-900">No work orders to quote</p>
-          <p className="mt-1 text-sm text-slate-600">
-            Every recent work order already has a quotation, or nothing matches your search.
-          </p>
-        </div>
-      ) : (
-        <ul className="divide-y divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-white">
-          {filtered.slice(0, 60).map((wo) => (
-            <li key={wo.id}>
-              <Link
-                to={`/quotations/new?workOrder=${wo.id}`}
-                className="flex min-h-11 flex-col gap-1 px-4 py-3 hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <span>
-                  <span className="block text-sm font-semibold text-blue-800">
-                    {wo.shipyard_wo_number}
-                  </span>
-                  <span className="block text-sm text-slate-700">{wo.vessel?.name ?? "No vessel"}</span>
-                </span>
-                <span className="text-sm text-slate-600">
-                  {wo.work_type} · created {formatQuotationDate(wo.created_at)}
-                </span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-      {filtered.length > 60 && (
-        <p className="text-sm text-slate-600">Showing the first 60. Search to narrow the list.</p>
-      )}
+      <QuotationVesselPicker workOrders={candidates} />
     </div>
   );
 }
