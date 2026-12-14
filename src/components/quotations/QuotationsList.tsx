@@ -302,7 +302,7 @@ export default function QuotationsList() {
                     {waiting.slice(0, 15).map((wo) => (
                       <tr key={wo.id}>
                         <td data-label="Work order" className="px-4 py-3 text-sm font-semibold text-slate-900">
-                          {wo.shipyard_wo_number}
+                          {wo.shipyard_wo_number || "No WO number"}
                           <div className="text-xs font-normal text-slate-600">
                             {wo.work_details?.length ?? 0} work detail
                             {(wo.work_details?.length ?? 0) === 1 ? "" : "s"}
@@ -313,9 +313,9 @@ export default function QuotationsList() {
                         </td>
                         <td data-label="Type" className="px-4 py-3">
                           <span
-                            className={`inline-flex rounded px-2 py-0.5 text-xs font-medium ${WORK_TYPE_GROUP_STYLE[workTypeGroup(wo.work_type)]}`}
+                            className={`inline-flex rounded px-2 py-0.5 text-xs font-medium ${WORK_TYPE_GROUP_STYLE[workTypeGroup(wo.work_type ?? "")]}`}
                           >
-                            {wo.work_type}
+                            {wo.work_type || "No type"}
                           </span>
                         </td>
                         <td data-label="Created" className="whitespace-nowrap px-4 py-3 text-sm text-slate-700">

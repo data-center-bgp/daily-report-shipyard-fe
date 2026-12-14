@@ -146,7 +146,7 @@ export default function QuotationNew() {
       const header: QuotationHeaderFields = {
         ...EMPTY_QUOTATION_HEADER,
         quotation_date: localIsoDate(new Date()),
-        type_of_work: selected.work_type,
+        type_of_work: selected.work_type ?? "",
         owner_name: selected.vessel?.company ?? "",
         terms: DEFAULT_QUOTATION_TERMS,
       };
@@ -213,7 +213,7 @@ export default function QuotationNew() {
         tableName: "quotations",
         recordId: created.id,
         newData: { work_order_id: selected.id, lines: rows.length },
-        description: `Started a quotation for WO ${selected.shipyard_wo_number} (${rows.length} work details)`,
+        description: `Started a quotation for WO ${selected.shipyard_wo_number ?? `#${selected.id}`} (${rows.length} work details)`,
       });
 
       navigate(`/quotations/${created.id}`, {
@@ -284,7 +284,9 @@ export default function QuotationNew() {
           <dl className="grid gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <dt className="text-slate-600">Work order</dt>
-              <dd className="font-semibold text-slate-900">{selected.shipyard_wo_number}</dd>
+              <dd className="font-semibold text-slate-900">
+                {selected.shipyard_wo_number || "No WO number"}
+              </dd>
             </div>
             <div>
               <dt className="text-slate-600">Vessel</dt>
@@ -294,9 +296,9 @@ export default function QuotationNew() {
               <dt className="text-slate-600">Type of work</dt>
               <dd>
                 <span
-                  className={`inline-flex rounded px-2 py-0.5 text-xs font-medium ${WORK_TYPE_GROUP_STYLE[workTypeGroup(selected.work_type)]}`}
+                  className={`inline-flex rounded px-2 py-0.5 text-xs font-medium ${WORK_TYPE_GROUP_STYLE[workTypeGroup(selected.work_type ?? "")]}`}
                 >
-                  {selected.work_type}
+                  {selected.work_type || "No type"}
                 </span>
               </dd>
             </div>

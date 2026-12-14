@@ -45,9 +45,11 @@ export const EMPTY_QUOTATION_HEADER: QuotationHeaderFields = {
 
 export interface QuotationWorkOrder {
   id: number;
-  shipyard_wo_number: string;
+  // Both numbers can be missing on older work orders.
+  shipyard_wo_number: string | null;
   customer_wo_number: string | null;
-  work_type: string;
+  // Some work orders were saved without a type, so it can be null.
+  work_type: string | null;
   created_at: string;
   vessel: { id: number; name: string; type: string | null; company: string | null } | null;
 }

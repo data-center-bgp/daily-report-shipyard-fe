@@ -54,7 +54,7 @@ export default function QuotationVesselPicker({
       if (
         needle &&
         !(
-          wo.shipyard_wo_number.toLowerCase().includes(needle) ||
+          (wo.shipyard_wo_number ?? "").toLowerCase().includes(needle) ||
           (wo.customer_wo_number ?? "").toLowerCase().includes(needle) ||
           vesselName.toLowerCase().includes(needle)
         )
@@ -193,12 +193,12 @@ export default function QuotationVesselPicker({
                         <span className="min-w-0">
                           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <span className="text-sm font-semibold text-slate-900">
-                              {wo.shipyard_wo_number}
+                              {wo.shipyard_wo_number || "No WO number"}
                             </span>
                             <span
-                              className={`inline-flex rounded px-2 py-0.5 text-xs font-medium ${WORK_TYPE_GROUP_STYLE[workTypeGroup(wo.work_type)]}`}
+                              className={`inline-flex rounded px-2 py-0.5 text-xs font-medium ${WORK_TYPE_GROUP_STYLE[workTypeGroup(wo.work_type ?? "")]}`}
                             >
-                              {wo.work_type}
+                              {wo.work_type || "No type"}
                             </span>
                           </span>
                           <span className="mt-0.5 block text-sm text-slate-600">
