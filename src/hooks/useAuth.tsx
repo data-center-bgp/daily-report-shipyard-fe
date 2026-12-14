@@ -202,6 +202,10 @@ const FEATURE_ACCESS = {
   // Who may sign off (or send back) a submitted plan: PPIC, with MASTER able
   // to act for it. HSSE's approval is the project's readiness form instead.
   planReview: ["MASTER", "PPIC"],
+  // Quotations (Form Penawaran): PPIC prepares them, MASTER can do the same,
+  // MANAGER views, FINANCE reads issued ones to compare with the real price.
+  // Drafts are hidden from FINANCE by RLS, not only by this list.
+  quotations: ["MASTER", "PPIC", "FINANCE", "MANAGER"],
   // The Shipyard Report API documentation. MASTER only — deliberately not
   // MANAGER, unlike most MASTER features (this is about how data leaves the
   // system, not about viewing it).

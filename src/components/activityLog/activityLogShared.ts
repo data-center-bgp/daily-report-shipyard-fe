@@ -31,6 +31,8 @@ export const TABLE_LABELS: Record<string, string> = {
   docking_plans: "Docking Plan",
   docking_plan_work_orders: "Plan Work Order",
   docking_plan_work_details: "Plan Work Detail",
+  quotations: "Quotation",
+  quotation_lines: "Quotation Line",
 };
 
 export const TABLE_SHORT_CODES: Record<string, string> = {
@@ -50,6 +52,8 @@ export const TABLE_SHORT_CODES: Record<string, string> = {
   docking_plans: "PLN",
   docking_plan_work_orders: "PWO",
   docking_plan_work_details: "PWD",
+  quotations: "QUO",
+  quotation_lines: "QLN",
 };
 
 export function tableLabel(tableName: string): string {

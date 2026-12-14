@@ -116,6 +116,9 @@ const PlansList = lazy(() => import("./components/plans/PlansList"));
 const PlanForm = lazy(() => import("./components/plans/PlanForm"));
 const PlanDetails = lazy(() => import("./components/plans/PlanDetails"));
 const ConvertPlan = lazy(() => import("./components/plans/ConvertPlan"));
+const QuotationsList = lazy(() => import("./components/quotations/QuotationsList"));
+const QuotationNew = lazy(() => import("./components/quotations/QuotationNew"));
+const QuotationEditor = lazy(() => import("./components/quotations/QuotationEditor"));
 
 // A link opened while logged out (a shared invoice, a BASTP) goes to the
 // login page carrying the address it asked for...
@@ -170,6 +173,21 @@ function PlanPages() {
         <Route path=":planId" element={<PlanDetails />} />
         <Route path=":planId/edit" element={<PlanForm />} />
         <Route path=":planId/convert" element={<ConvertPlan />} />
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </RequireAccess>
+  );
+}
+
+// Quotations (Form Penawaran): /quotations, /quotations/new and
+// /quotations/:quotationId.
+function QuotationPages() {
+  return (
+    <RequireAccess feature="quotations">
+      <Routes>
+        <Route index element={<QuotationsList />} />
+        <Route path="new" element={<QuotationNew />} />
+        <Route path=":quotationId" element={<QuotationEditor />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </RequireAccess>
@@ -407,6 +425,9 @@ function AppRoutes() {
 
           {/* Shipping's docking plans */}
           <Route path="/plans/*" element={<PlanPages />} />
+
+          {/* Quotations (Form Penawaran) */}
+          <Route path="/quotations/*" element={<QuotationPages />} />
 
           {/* The user guide: open to every role */}
           <Route path="/guide" element={<GuideHome />} />

@@ -3,7 +3,9 @@
  * e.g. 17 -> "Tujuh Belas", 100 -> "Seratus". Used for the Work Order
  * document's "Target Total Hari: 17 ( Tujuh Belas ) Hari" style text.
  *
- * Handles 0 up to 999,999 — comfortably beyond any realistic day count.
+ * Handles 0 up to the largest safe integer (well into the quadrillions), so it
+ * also reads out rupiah amounts on the quotation. Results below 1,000,000 are
+ * unchanged from the original day-count version.
  */
 const ONES = [
   "",
@@ -34,6 +36,8 @@ function belowThousand(n: number): string {
   return rest === 0 ? prefix : `${prefix} ${belowHundred(rest)}`;
 }
 
+const GROUP_NAMES = ["", "Ribu", "Juta", "Miliar", "Triliun", "Kuadriliun"];
+
 export function terbilang(n: number): string {
   if (!Number.isFinite(n) || n < 0) return "";
   if (n === 0) return "Nol";
@@ -41,8 +45,22 @@ export function terbilang(n: number): string {
   const rounded = Math.round(n);
   if (rounded < 1000) return belowThousand(rounded);
 
-  const thousands = Math.floor(rounded / 1000);
-  const rest = rounded % 1000;
-  const prefix = thousands === 1 ? "Seribu" : `${belowThousand(thousands)} Ribu`;
-  return rest === 0 ? prefix : `${prefix} ${belowThousand(rest)}`;
+  // Split into groups of three digits, lowest first: 82,621,300 -> [300, 621, 82].
+  const groups: number[] = [];
+  for (let rest = rounded; rest > 0; rest = Math.floor(rest / 1000)) {
+    groups.push(rest % 1000);
+  }
+
+  const words: string[] = [];
+  for (let index = groups.length - 1; index >= 0; index -= 1) {
+    const value = groups[index];
+    if (value === 0) continue;
+    if (index === 1 && value === 1) {
+      words.push("Seribu");
+    } else {
+      const name = GROUP_NAMES[index];
+      words.push(name ? `${belowThousand(value)} ${name}` : belowThousand(value));
+    }
+  }
+  return words.join(" ");
 }
