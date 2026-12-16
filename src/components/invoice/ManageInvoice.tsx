@@ -912,7 +912,7 @@ export default function ManageInvoice() {
         if (claimError) throw claimError;
         if (!claimedBastp) {
           setError(
-            "This BASTP was already invoiced (possibly by someone else just now). Please refresh and check the Invoices list.",
+            "This BASTP is no longer ready for invoice: it was invoiced by someone else just now, or it was reopened for editing. Please refresh and check the BASTP and Invoices lists.",
           );
           setSaving(false);
           return;

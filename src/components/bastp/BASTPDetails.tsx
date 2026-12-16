@@ -80,11 +80,11 @@ export default function BASTPDetails() {
   const [printError, setPrintError] = useState<string | null>(null);
   const printRef = useRef<HTMLDivElement>(null);
 
-  // Once a BASTP is ready for (or already) invoicing, its composition and
-  // materials are financially committed — Edit/Material Control lock so
-  // nobody quietly changes what's being billed after the fact.
-  const isLocked =
-    bastp?.status === "READY_FOR_INVOICE" || bastp?.status === "INVOICED";
+  // A BASTP stays editable while it is ready for invoice (general services,
+  // materials and work details can still be completed); editing it sends it
+  // back through review. Once it is invoiced its composition and materials
+  // are financially committed, so Edit/Material Control lock.
+  const isLocked = bastp?.status === "INVOICED";
   // FINANCE and SHIPPING consume/monitor BASTPs but shouldn't edit their
   // composition — see isBastpReadOnly (MANAGER + FINANCE + SHIPPING).
   const canEditBastp = !isBastpReadOnly && !isLocked;
@@ -602,8 +602,7 @@ export default function BASTPDetails() {
             isLocked &&
             !isBastpReadOnly && (
               <span className="flex items-center gap-2 text-sm text-gray-500 bg-gray-100 px-3 py-2 rounded-lg">
-                <Lock className="w-4 h-4" /> Locked — already{" "}
-                {bastp.status === "INVOICED" ? "invoiced" : "ready for invoice"}
+                <Lock className="w-4 h-4" /> Locked — already invoiced
               </span>
             )
           )}

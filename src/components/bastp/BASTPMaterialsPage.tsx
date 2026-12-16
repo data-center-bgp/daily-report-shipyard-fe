@@ -59,10 +59,10 @@ export default function BASTPMaterialsPage() {
     }
   }, [selectedWorkDetail?.id]);
 
-  // Once a BASTP is ready for (or already) invoicing, its materials are
-  // financially committed and shouldn't change anymore.
-  const isLocked =
-    bastp?.status === "READY_FOR_INVOICE" || bastp?.status === "INVOICED";
+  // Materials stay editable while the BASTP is ready for invoice (reopening
+  // a work detail sends the BASTP back to Verified). Once it is invoiced they
+  // are financially committed and shouldn't change anymore.
+  const isLocked = bastp?.status === "INVOICED";
 
   useEffect(() => {
     if (bastpId) {
@@ -206,8 +206,10 @@ export default function BASTPMaterialsPage() {
 
   const handleCloseMaterialControl = () => {
     setSelectedWorkDetail(null);
-    // Refresh counts after closing
+    // Refresh counts after closing — and the status, since reopening a
+    // work detail's materials sends a ready-for-invoice BASTP back to Verified.
     fetchWorkDetails();
+    fetchBastpInfo();
   };
 
   if (loading) {
@@ -295,8 +297,8 @@ export default function BASTPMaterialsPage() {
           </div>
           {isLocked && (
             <p className="mt-4 text-sm text-yellow-800 bg-yellow-50 border border-yellow-200 rounded-lg px-3 py-2">
-              This BASTP is {bastp.status === "INVOICED" ? "invoiced" : "ready for invoice"} —
-              materials are locked from further changes.
+              This BASTP is invoiced — materials are locked from further
+              changes.
             </p>
           )}
           {!isLocked && bastp.status === "VERIFIED" && workDetails.length > 0 && (

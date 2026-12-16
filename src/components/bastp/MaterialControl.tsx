@@ -269,6 +269,36 @@ export default function MaterialControl({
       setStatusSaving(true);
       setError(null);
 
+      // A ready-for-invoice BASTP goes back to Verified while any of its
+      // materials are open, so Finance can't invoice it half-edited. It moves
+      // on again by itself once every work detail is submitted. Doing this
+      // first, conditioned on the status, also stops a reopen on a BASTP that
+      // Finance invoiced a moment ago.
+      const { data: bastpNow, error: bastpError } = await supabase
+        .from("bastp")
+        .select("status")
+        .eq("id", bastpId)
+        .single();
+      if (bastpError) throw bastpError;
+      const invoicedMessage =
+        "This BASTP was just invoiced, so its materials can no longer be changed. Please refresh the page.";
+      if (bastpNow.status === "INVOICED") throw new Error(invoicedMessage);
+      if (bastpNow.status === "READY_FOR_INVOICE") {
+        const { data: pulledBack, error: pullBackError } = await supabase
+          .from("bastp")
+          .update({
+            status: "VERIFIED",
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", bastpId)
+          .eq("status", "READY_FOR_INVOICE")
+          .select("id");
+        if (pullBackError) throw pullBackError;
+        if (!pulledBack || pulledBack.length === 0) {
+          throw new Error(invoicedMessage);
+        }
+      }
+
       const { data: updated, error: updateError } = await supabase
         .from("bastp_work_details")
         .update({

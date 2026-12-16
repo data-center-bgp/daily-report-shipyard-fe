@@ -138,13 +138,10 @@ export default function CreateBASTP() {
     Set<number>
   >(new Set());
 
-  // Once a BASTP is ready for (or already) invoicing, its composition and
-  // materials are financially committed and shouldn't change anymore —
-  // matches the same lock in BASTPDetails.tsx.
-  const isLocked =
-    isEditMode &&
-    (existingBastp?.status === "READY_FOR_INVOICE" ||
-      existingBastp?.status === "INVOICED");
+  // A ready-for-invoice BASTP can still be edited (changing its work details
+  // sends it back through review). Once it is invoiced its composition and
+  // materials are financially committed — matches the lock in BASTPDetails.tsx.
+  const isLocked = isEditMode && existingBastp?.status === "INVOICED";
 
   // UI states
   const [loading, setLoading] = useState(true);
@@ -1061,7 +1058,9 @@ export default function CreateBASTP() {
         // If the work-detail composition changed, the BASTP needs to go
         // back through review — don't let it stay VERIFIED (or beyond) for
         // items nobody has approved yet.
-        const { error: updateError } = await supabase
+        // The status check keeps a BASTP that Finance invoiced while this page
+        // was open from being rewritten underneath its invoice.
+        const { data: updatedRows, error: updateError } = await supabase
           .from("bastp")
           .update({
             number: formData.number,
@@ -1078,9 +1077,16 @@ export default function CreateBASTP() {
             ...(compositionChanged ? { status: "DRAFT" } : {}),
             updated_at: new Date().toISOString(),
           })
-          .eq("id", bastpId);
+          .eq("id", bastpId)
+          .neq("status", "INVOICED")
+          .select("id");
 
         if (updateError) throw updateError;
+        if (!updatedRows || updatedRows.length === 0) {
+          throw new Error(
+            "This BASTP was just invoiced, so it can no longer be edited. Please refresh the page.",
+          );
+        }
 
         // Only touch rows for work details that actually left or joined the
         // composition — a blanket delete-then-reinsert would also wipe the
@@ -1319,12 +1325,8 @@ export default function CreateBASTP() {
               This BASTP is locked from further edits.
             </p>
             <p className="text-sm text-yellow-700 mt-1">
-              It's already{" "}
-              {existingBastp?.status === "INVOICED"
-                ? "invoiced"
-                : "ready for invoicing"}
-              , so its composition and materials are financially committed
-              and can't be changed here.
+              It's already invoiced, so its composition and materials are
+              financially committed and can't be changed here.
             </p>
           </div>
         </div>

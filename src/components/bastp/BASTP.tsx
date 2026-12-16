@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import Pagination from "../common/Pagination";
 import type { ReturnTarget } from "../../types/navigation";
 import { supabase } from "../../lib/supabase";
 import type { BASTPWithDetails, BASTPStatus } from "../../types/bastp.types";
@@ -32,44 +33,64 @@ import { PageSkeleton } from "../common/Skeleton";
 
 type PageTab = "records" | "completedWork";
 
-/** The BASTP list's own view, kept so coming back to it looks unchanged. */
-export interface BastpListView {
-  pageTab: PageTab;
-  searchTerm?: string;
-  statusFilter?: BASTPStatus | "ALL";
-  categoryFilter?: WorkTypeGroup | "ALL";
-}
-
 const CATEGORIES: WorkTypeGroup[] = ["Docking", "Repair", "New Building"];
+const STATUSES: BASTPStatus[] = [
+  "DRAFT",
+  "VERIFIED",
+  "READY_FOR_INVOICE",
+  "INVOICED",
+];
+const BASTPS_PER_PAGE = 15;
 
 export default function BASTP() {
   const navigate = useNavigate();
   const location = useLocation();
   const { isBastpReadOnly, isReadOnly } = useAuth();
-  // Set when the user comes back from a BASTP opened from here.
-  const restoredView = (
-    location.state as { bastpListView?: BastpListView } | null
-  )?.bastpListView;
-  const [pageTab, setPageTab] = useState<PageTab>(
-    restoredView?.pageTab ?? "records",
-  );
+
+  // The list's view (tab, search, filters, page) lives in the address bar, so
+  // the browser Back button, a refresh and the page's own Back button all
+  // bring the user back to the same view. Edits replace the current history
+  // entry instead of adding one per keystroke.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const pageTab: PageTab =
+    searchParams.get("tab") === "completed" ? "completedWork" : "records";
+  const searchTerm = searchParams.get("q") ?? "";
+  const statusParam = searchParams.get("status") as BASTPStatus | null;
+  const statusFilter: BASTPStatus | "ALL" =
+    statusParam && STATUSES.includes(statusParam) ? statusParam : "ALL";
+  const categoryParam = searchParams.get("category") as WorkTypeGroup | null;
+  const categoryFilter: WorkTypeGroup | "ALL" =
+    categoryParam && CATEGORIES.includes(categoryParam) ? categoryParam : "ALL";
+  const requestedPage = Number.parseInt(searchParams.get("page") ?? "", 10);
+  const page = requestedPage > 0 ? requestedPage : 1;
+
+  const updateView = (changes: Record<string, string | null>) => {
+    const next = new URLSearchParams(searchParams);
+    Object.entries(changes).forEach(([key, value]) => {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    });
+    setSearchParams(next, { replace: true });
+  };
+  // Changing what is listed always starts again from the first page.
+  const setPageTab = (tab: PageTab) =>
+    updateView({ tab: tab === "completedWork" ? "completed" : null, page: null });
+  const setSearchTerm = (value: string) =>
+    updateView({ q: value || null, page: null });
+  const setStatusFilter = (value: BASTPStatus | "ALL") =>
+    updateView({ status: value === "ALL" ? null : value, page: null });
+  const setCategoryFilter = (value: WorkTypeGroup | "ALL") =>
+    updateView({ category: value === "ALL" ? null : value, page: null });
+
   const [bastps, setBastps] = useState<BASTPWithDetails[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [searchTerm, setSearchTerm] = useState(restoredView?.searchTerm ?? "");
-  const [statusFilter, setStatusFilter] = useState<BASTPStatus | "ALL">(
-    restoredView?.statusFilter ?? "ALL",
-  );
-  const [categoryFilter, setCategoryFilter] = useState<WorkTypeGroup | "ALL">(
-    restoredView?.categoryFilter ?? "ALL",
-  );
+  const tableRef = useRef<HTMLDivElement>(null);
 
-  // What a BASTP opened from here should send the user back to.
+  // What a BASTP opened from here should send the user back to: this same
+  // address, with its query.
   const returnToList: ReturnTarget = {
-    path: "/bastp",
-    state: {
-      bastpListView: { pageTab, searchTerm, statusFilter, categoryFilter },
-    },
+    path: `/bastp${location.search}`,
   };
 
   const fetchBASTPs = useCallback(async () => {
@@ -392,6 +413,24 @@ export default function BASTP() {
       (categoryFilter === "ALL" || hasCategory(bastp, categoryFilter)),
   );
 
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredBASTPs.length / BASTPS_PER_PAGE),
+  );
+  // A page number from the address that no longer exists (a shorter list)
+  // falls back to the last page.
+  const currentPage = Math.min(page, totalPages);
+  const pagedBASTPs = filteredBASTPs.slice(
+    (currentPage - 1) * BASTPS_PER_PAGE,
+    currentPage * BASTPS_PER_PAGE,
+  );
+  const goToPage = (next: number) => {
+    updateView({ page: next > 1 ? String(next) : null });
+    requestAnimationFrame(() =>
+      tableRef.current?.scrollIntoView({ block: "start" }),
+    );
+  };
+
   // The number on a category chip is the number of rows it will show, with the
   // status and search filters applied.
   const searched = bastps.filter(matchesStatusAndSearch);
@@ -597,7 +636,10 @@ export default function BASTP() {
       </div>
 
       {/* BASTP Table */}
-      <div className="bg-white rounded-lg shadow overflow-hidden">
+      <div
+        ref={tableRef}
+        className="scroll-mt-4 bg-white rounded-lg shadow overflow-hidden"
+      >
         {filteredBASTPs.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="table-stack min-w-full divide-y divide-gray-200">
@@ -630,7 +672,7 @@ export default function BASTP() {
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
-                {filteredBASTPs.map((bastp) => (
+                {pagedBASTPs.map((bastp) => (
                   <tr key={bastp.id} className="hover:bg-gray-50">
                     <td className="px-6 py-4 whitespace-nowrap">
                       <div className="text-sm font-medium text-gray-900">
@@ -770,6 +812,12 @@ export default function BASTP() {
           </div>
         )}
       </div>
+      <Pagination
+        page={currentPage}
+        totalItems={filteredBASTPs.length}
+        pageSize={BASTPS_PER_PAGE}
+        onPageChange={goToPage}
+      />
         </>
       )}
     </div>
