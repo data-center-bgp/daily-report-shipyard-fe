@@ -27,7 +27,7 @@ import {
   UOM_LABEL,
   isDateOnlyUom,
   isFixedQuantityUom,
-  isFreshWaterOnly,
+  isGeneralServicesOnly,
   sortServices,
 } from "../../utils/generalServices";
 import {
@@ -655,11 +655,12 @@ export default function CreateBASTP() {
     );
   };
 
-  // Fresh water delivered to a vessel afloat has no work details behind it —
-  // the BASTP is just the delivery record, so it may skip the work details.
-  const isFreshWaterOnlyBastp = isFreshWaterOnly(
+  // A BASTP of general services alone (fresh water to a vessel afloat, a
+  // docking assistance, a report) has no work details behind it — the services
+  // are the whole record, so it may skip the work details.
+  const isGeneralServicesOnlyBastp = isGeneralServicesOnly(
     selectedServices.map(
-      (s) => serviceTypes.find((t) => t.id === s.service_type_id)?.service_code,
+      (s) => serviceTypes.find((t) => t.id === s.service_type_id)?.uom,
     ),
   );
 
@@ -968,11 +969,11 @@ export default function CreateBASTP() {
       return;
     }
 
-    if (selectedWorkDetails.length === 0 && !isFreshWaterOnlyBastp) {
+    if (selectedWorkDetails.length === 0 && !isGeneralServicesOnlyBastp) {
       setError(
         selectedServices.length > 0
-          ? "Please select at least one completed work detail — only a BASTP whose general services are all Fresh Water Supply can go without"
-          : "Please select at least one completed work detail, or add a Fresh Water Supply delivery",
+          ? "Please select at least one completed work detail, or add a general service that can be invoiced"
+          : "Please select at least one completed work detail, or add a general service",
       );
       return;
     }
@@ -1711,9 +1712,11 @@ export default function CreateBASTP() {
               quantity for the Kali and Ls lines). Skip this if none apply.
             </p>
             <p className="text-sm text-gray-600 mt-1">
-              A BASTP for Fresh Water Supply alone (vessel not docked at the
-              yard) doesn't need any work details — pick only Fresh Water
-              Supply here and leave the work details empty.
+              A BASTP for general services alone (for example Fresh Water
+              Supply to a vessel not docked at the yard) doesn't need any work
+              details — add the services here and leave the work details
+              empty. It goes straight to Ready for Invoice, since there is
+              nothing to verify.
             </p>
           </div>
 
@@ -1920,7 +1923,7 @@ export default function CreateBASTP() {
             type="submit"
             disabled={
               submitting ||
-              (selectedWorkDetails.length === 0 && !isFreshWaterOnlyBastp)
+              (selectedWorkDetails.length === 0 && !isGeneralServicesOnlyBastp)
             }
             className="flex-1 bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors font-medium"
           >

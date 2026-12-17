@@ -577,7 +577,7 @@ export default function ManageInvoice() {
       }
 
       setBastp(data);
-      // A fresh-water-only BASTP is invoiced from its general services alone.
+      // A general-services-only BASTP is invoiced from its services alone.
       if (
         (!data.bastp_work_details || data.bastp_work_details.length === 0) &&
         (!data.general_services || data.general_services.length === 0)

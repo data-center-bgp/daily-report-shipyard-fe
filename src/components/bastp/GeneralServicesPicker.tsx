@@ -261,7 +261,7 @@ export default function GeneralServicesPicker({
             <input
               type="number"
               min="0"
-              step="1"
+              step={serviceType.uom === "bulan" ? "0.01" : "1"}
               value={serviceData?.quantity || ""}
               onChange={(e) =>
                 onFixedQuantityChange(serviceType.id, e.target.value)

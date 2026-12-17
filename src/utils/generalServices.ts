@@ -8,7 +8,11 @@ interface ServiceLike {
 
 export const serviceUom = (s: ServiceLike): GeneralServiceUom => {
   const uom = s.service_type?.uom;
-  return uom === "ton" || uom === "kali" || uom === "ls" || uom === "date"
+  return uom === "ton" ||
+    uom === "kali" ||
+    uom === "ls" ||
+    uom === "bulan" ||
+    uom === "date"
     ? uom
     : "day";
 };
@@ -16,10 +20,11 @@ export const serviceUom = (s: ServiceLike): GeneralServiceUom => {
 export const isTonService = (s: ServiceLike): boolean =>
   serviceUom(s) === "ton";
 
-// Kali (times) and Ls (lump sum): a plain quantity, one row per BASTP, and no
-// dates — unlike day services (a date range) and ton services (supply dates).
+// Kali (times), Ls (lump sum) and Bulan (months): a plain quantity, one row per
+// BASTP, and no dates — unlike day services (a date range) and ton services
+// (supply dates). Any dates worth showing go in the remarks.
 export const isFixedQuantityUom = (uom: string | null | undefined): boolean =>
-  uom === "kali" || uom === "ls";
+  uom === "kali" || uom === "ls" || uom === "bulan";
 
 export const isFixedQuantityService = (s: ServiceLike): boolean =>
   isFixedQuantityUom(serviceUom(s));
@@ -42,20 +47,21 @@ export const UOM_LABEL: Record<GeneralServiceUom, string> = {
   ton: "Ton",
   kali: "Kali",
   ls: "Ls",
+  bulan: "Bulan",
   date: "Tanggal",
 };
 
 export const FRESH_WATER_SERVICE_CODE = "FRESH_WATER_SUPPLY";
 
-// A BASTP normally hands over completed work details. The one exception is a
-// fresh-water-only BASTP: water delivered to a vessel afloat (not docked at
-// the yard) has no work details behind it, so the services alone make the
-// BASTP. At least one service is required, and every one must be fresh water.
-export const isFreshWaterOnly = (
-  serviceCodes: (string | null | undefined)[],
-): boolean =>
-  serviceCodes.length > 0 &&
-  serviceCodes.every((code) => code === FRESH_WATER_SERVICE_CODE);
+// A BASTP normally hands over completed work details. The exception is a
+// general-services-only BASTP: services billed on their own (fresh water to a
+// vessel afloat, a docking assistance, a report) have no work details behind
+// them, so the services alone make the BASTP. At least one service must be
+// billable: a date-only service never reaches an invoice, so on its own it
+// would leave nothing to bill.
+export const isGeneralServicesOnly = (
+  serviceUoms: (string | null | undefined)[],
+): boolean => serviceUoms.some((uom) => uom && !isDateOnlyUom(uom));
 
 export const formatTons =(value: number | string | null | undefined): string =>
   (Math.round((Number(value) || 0) * 100) / 100).toLocaleString("id-ID");
@@ -67,6 +73,7 @@ export const formatServiceQuantity = (s: ServiceLike): string => {
   if (uom === "ton") return `${formatTons(s.quantity)} ton`;
   if (uom === "kali") return `${formatTons(s.quantity)} kali`;
   if (uom === "ls") return `${formatTons(s.quantity)} Ls`;
+  if (uom === "bulan") return `${formatTons(s.quantity)} bulan`;
   const days = Number(s.total_days) || 0;
   return `${days} day${days !== 1 ? "s" : ""}`;
 };

@@ -758,12 +758,11 @@ export default function BASTPDetails() {
         )}
       </div>
 
-      {/* A fresh-water-only BASTP has no work details — nothing to list. */}
+      {/* A general-services-only BASTP has no work details — nothing to list. */}
       {(bastp.bastp_work_details?.length ?? 0) === 0 && (
         <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm text-blue-900">
-          This BASTP has no work details — it records general services only
-          (Fresh Water Supply), so there is nothing to verify or submit
-          materials for.
+          This BASTP has no work details — it records general services only,
+          so there is nothing to verify or submit materials for.
         </div>
       )}
 

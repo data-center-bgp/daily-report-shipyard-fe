@@ -5,7 +5,7 @@ import type { ReturnTarget } from "../../types/navigation";
 import { supabase } from "../../lib/supabase";
 import type { BASTPWithDetails, BASTPStatus } from "../../types/bastp.types";
 import { useAuth } from "../../hooks/useAuth";
-import { isFreshWaterOnly } from "../../utils/generalServices";
+import { isGeneralServicesOnly } from "../../utils/generalServices";
 import {
   WORK_TYPE_GROUP_STYLE,
   workTypeGroupsOf,
@@ -200,19 +200,17 @@ export default function BASTP() {
     // MANAGER is view-only: another role's visit does the promotion instead.
     if (!isReadOnly && !loading && bastps.length > 0) {
       bastps.forEach(async (bastp) => {
-        // A fresh-water-only BASTP has no work details, so there is nothing
-        // to verify and no materials to submit: it goes straight to VERIFIED,
-        // then straight on to READY_FOR_INVOICE. (The Form Penawaran upload
-        // is optional and no longer part of this gate.)
-        const isFreshWaterOnlyBastp =
+        // A general-services-only BASTP has no work details, so there is
+        // nothing to verify and no materials to submit: it goes straight to
+        // VERIFIED, then straight on to READY_FOR_INVOICE. (The Form Penawaran
+        // upload is optional and no longer part of this gate.)
+        const isGeneralServicesOnlyBastp =
           (bastp.bastp_work_details ?? []).length === 0 &&
-          isFreshWaterOnly(
-            (bastp.general_services ?? []).map(
-              (gs) => gs.service_type?.service_code,
-            ),
+          isGeneralServicesOnly(
+            (bastp.general_services ?? []).map((gs) => gs.service_type?.uom),
           );
 
-        if (isFreshWaterOnlyBastp && bastp.status === "DRAFT") {
+        if (isGeneralServicesOnlyBastp && bastp.status === "DRAFT") {
           await supabase
             .from("bastp")
             .update({ status: "VERIFIED" })
@@ -221,7 +219,7 @@ export default function BASTP() {
           return;
         }
 
-        if (isFreshWaterOnlyBastp && bastp.status === "VERIFIED") {
+        if (isGeneralServicesOnlyBastp && bastp.status === "VERIFIED") {
           await supabase
             .from("bastp")
             .update({
