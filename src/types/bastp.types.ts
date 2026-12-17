@@ -7,6 +7,23 @@ export type BASTPStatus =
   | "READY_FOR_INVOICE"
   | "INVOICED";
 
+// One work scope of a BASTP billed as a single quantity (see
+// src/utils/scopeTotals.ts). Finance prices it on the invoice, like a general
+// service: payment_price = unit_price x quantity.
+export interface BastpScopeTotal {
+  id: number;
+  created_at?: string;
+  deleted_at?: string | null;
+  bastp_id: number;
+  work_scope_id: number;
+  quantity: number;
+  uom: string;
+  remarks?: string | null;
+  unit_price: number;
+  payment_price: number;
+  work_scope?: { id: number; work_scope: string } | null;
+}
+
 export interface BASTP {
   id: number;
   created_at: string;
@@ -30,6 +47,7 @@ export interface BASTP {
   vessel_id: number;
   user_id: number;
   general_services?: GeneralService[];
+  bastp_scope_totals?: BastpScopeTotal[];
   // Printed-document fields — see the migration comments for why these
   // aren't derived from anything else. Docking dates are null for
   // pure-repair BASTPs; recipient is whoever signs for the owner's side.

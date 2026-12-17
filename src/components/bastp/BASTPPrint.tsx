@@ -1,5 +1,6 @@
 import { forwardRef, Fragment } from "react";
 import type { BASTPWithDetails } from "../../types/bastp.types";
+import { formatScopeTotalQuantity } from "../../utils/scopeTotals";
 import {
   formatMaterialDimensionDisplay,
   formatMaterialTotal,
@@ -458,6 +459,12 @@ const BASTPPrint = forwardRef<HTMLDivElement, BASTPPrintProps>(
                           </td>
                           <td className="border border-gray-400 px-2 py-1 font-bold uppercase">
                             {category.scopeName}
+                            {category.scopeTotal && (
+                              <span className="normal-case">
+                                {" "}
+                                {formatScopeTotalQuantity(category.scopeTotal)}
+                              </span>
+                            )}
                           </td>
                           <td className="border border-gray-400 px-2 py-1"></td>
                           <td className="border border-gray-400 px-2 py-1"></td>

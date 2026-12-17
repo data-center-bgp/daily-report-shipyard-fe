@@ -14,6 +14,13 @@ import {
   formatMaterialTotal,
 } from "../../utils/materialCalculations";
 import BastpPrintButton from "../bastp/BastpPrintButton";
+import ScopeTotalsPricing from "./ScopeTotalsPricing";
+import {
+  isScopeTotalWorkType,
+  scopeTotalsByScopeId,
+  toScopeTotalPrice,
+  type ScopeTotalPrice,
+} from "../../utils/scopeTotals";
 import type { GeneralServiceUom } from "../../types/generalService.types";
 import {
   billableQuantity,
@@ -95,6 +102,30 @@ const dedupeServices = (services: any[]) => {
   });
 };
 
+// One pricing line per scope total of the BASTP, named after the work scope of
+// its work details.
+const buildScopeTotalPrices = (
+  bastpData:
+    | Pick<BASTPWithDetails, "bastp_work_details" | "bastp_scope_totals">
+    | null
+    | undefined,
+  priced: boolean,
+): ScopeTotalPrice[] => {
+  const nameByScope = new Map<number, string>();
+  (bastpData?.bastp_work_details || []).forEach((bwd) => {
+    const scope = bwd.work_details?.work_scope;
+    if (scope) nameByScope.set(scope.id, scope.work_scope);
+  });
+  return [...scopeTotalsByScopeId(bastpData?.bastp_scope_totals).values()].map(
+    (total) =>
+      toScopeTotalPrice(
+        total,
+        nameByScope.get(total.work_scope_id) || `Scope ${total.work_scope_id}`,
+        priced,
+      ),
+  );
+};
+
 export default function ManageInvoice() {
   const { bastpId, invoiceId } = useParams<{
     bastpId?: string;
@@ -166,6 +197,13 @@ export default function ManageInvoice() {
   const [generalServicePrices, setGeneralServicePrices] = useState<
     GeneralServicePrice[]
   >([]);
+
+  // Work scopes PPIC billed as one total (New Building). Their work details
+  // carry no price of their own.
+  const [scopeTotalPrices, setScopeTotalPrices] = useState<ScopeTotalPrice[]>(
+    [],
+  );
+  const billedScopeIds = new Set(scopeTotalPrices.map((s) => s.work_scope_id));
 
   // Once an invoice is marked paid, pricing shouldn't silently drift away
   // from the amount actually collected. Keyed off the live checkbox (not the
@@ -287,7 +325,8 @@ export default function ManageInvoice() {
                 work_order:work_order_id (
                   id,
                   shipyard_wo_number,
-                  customer_wo_number
+                  customer_wo_number,
+                  work_type
                 ),
                 material_control (
                   id,
@@ -312,6 +351,16 @@ export default function ManageInvoice() {
                   )
                 )
               )
+            ),
+            bastp_scope_totals (
+              id,
+              work_scope_id,
+              quantity,
+              uom,
+              remarks,
+              unit_price,
+              payment_price,
+              deleted_at
             ),
             general_services (
               id,
@@ -450,6 +499,7 @@ export default function ManageInvoice() {
       ).map((line) => toServicePrice(line, true));
 
       setGeneralServicePrices(servicePrices);
+      setScopeTotalPrices(buildScopeTotalPrices(data.bastp, true));
     } catch (err) {
       console.error("Error fetching invoice:", err);
       setError(err instanceof Error ? err.message : "Failed to load invoice");
@@ -500,7 +550,8 @@ export default function ManageInvoice() {
             work_order:work_order_id (
               id,
               shipyard_wo_number,
-              customer_wo_number
+              customer_wo_number,
+              work_type
             ),
             material_control (
               id,
@@ -525,6 +576,16 @@ export default function ManageInvoice() {
               )
             )
           )
+        ),
+        bastp_scope_totals (
+          id,
+          work_scope_id,
+          quantity,
+          uom,
+          remarks,
+          unit_price,
+          payment_price,
+          deleted_at
         ),
         general_services (
           id,
@@ -607,6 +668,7 @@ export default function ManageInvoice() {
           toServicePrice(line, false),
         );
       setGeneralServicePrices(initialServicePrices);
+      setScopeTotalPrices(buildScopeTotalPrices(data, false));
 
       // Pre-fill some fields from BASTP
       setFormData((prev) => ({
@@ -708,6 +770,55 @@ export default function ManageInvoice() {
     if (updateError) throw updateError;
   };
 
+  const handleScopeTotalPriceChange = (
+    workScopeId: number,
+    next: ScopeTotalPrice,
+  ) => {
+    setScopeTotalPrices((prev) =>
+      prev.map((item) => (item.work_scope_id === workScopeId ? next : item)),
+    );
+    if (error && error.includes("billed as one total")) {
+      setError(null);
+    }
+  };
+
+  // Writes the priced amounts back onto the BASTP's scope totals, like the
+  // general services above. The amount is stored as typed, so a whole-rupiah
+  // total is never rounded through the per-unit price.
+  const saveScopeTotalPrices = async () => {
+    const results = await Promise.all(
+      scopeTotalPrices.map((line) =>
+        supabase
+          .from("bastp_scope_totals")
+          .update({
+            unit_price: line.unit_price,
+            payment_price: line.payment_price,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", line.id),
+      ),
+    );
+    const updateError = results.find((r) => r.error)?.error;
+    if (updateError) throw updateError;
+  };
+
+  // Work details of a scope billed as one total that still carry a price.
+  // Billing both would count the same work twice.
+  const doubleBilledScopes = scopeTotalPrices
+    .filter((scope) => scope.payment_price > 0)
+    .map((scope) => ({
+      scope,
+      count: (bastp?.bastp_work_details || []).filter(
+        (item) =>
+          isScopeTotalWorkType(item.work_details?.work_order?.work_type) &&
+          item.work_details?.work_scope?.id === scope.work_scope_id &&
+          (workDetailPrices.find(
+            (p) => p.work_details_id === item.work_details_id,
+          )?.unit_price ?? 0) > 0,
+      ).length,
+    }))
+    .filter((entry) => entry.count > 0);
+
   const calculateTotalAmount = () => {
     const workTotal = workDetailPrices.reduce(
       (sum, item) => sum + item.payment_price,
@@ -717,7 +828,11 @@ export default function ManageInvoice() {
       (sum, item) => sum + item.payment_price,
       0,
     );
-    return workTotal + serviceTotal;
+    const scopeTotal = scopeTotalPrices.reduce(
+      (sum, item) => sum + item.payment_price,
+      0,
+    );
+    return workTotal + serviceTotal + scopeTotal;
   };
 
   const calculateTotalPriceBefore = () => {
@@ -767,10 +882,21 @@ export default function ManageInvoice() {
     const hasServicePrice = generalServicePrices.some(
       (item) => item.unit_price > 0,
     );
+    const hasScopePrice = scopeTotalPrices.some(
+      (item) => item.payment_price > 0,
+    );
 
-    if (!hasWorkPrice && !hasServicePrice) {
+    if (!hasWorkPrice && !hasServicePrice && !hasScopePrice) {
       setError(
-        "Please set at least one work detail price or general service price",
+        "Please set at least one work detail price, general service price or scope total price",
+      );
+      return;
+    }
+
+    if (doubleBilledScopes.length > 0) {
+      const first = doubleBilledScopes[0];
+      setError(
+        `${first.scope.name} is billed as one total, so its work details must not carry a price too. Clear the price of ${first.count} work detail${first.count === 1 ? "" : "s"} in that scope.`,
       );
       return;
     }
@@ -869,6 +995,7 @@ export default function ManageInvoice() {
         // sequential per-row loop, so a mid-loop failure can't leave some
         // services priced from this save and others still stale.
         await saveServicePrices(bastp?.id);
+        await saveScopeTotalPrices();
 
         // Log the activity for update
         await ActivityLogService.logActivity({
@@ -970,6 +1097,7 @@ export default function ManageInvoice() {
         // Update general services in BASTP — batched (see the edit branch
         // above for why a sequential loop isn't used here).
         await saveServicePrices(bastpId);
+        await saveScopeTotalPrices();
 
         // Log the activity for create
         await ActivityLogService.logActivity({
@@ -1057,6 +1185,14 @@ export default function ManageInvoice() {
           .eq("bastp_id", existingInvoice.bastp_id);
 
         if (gsResetError) throw gsResetError;
+
+        // Same for the scope totals: their prices live on the BASTP too.
+        const { error: scopeResetError } = await supabase
+          .from("bastp_scope_totals")
+          .update({ unit_price: 0, payment_price: 0 })
+          .eq("bastp_id", existingInvoice.bastp_id);
+
+        if (scopeResetError) throw scopeResetError;
       }
 
       // Log the activity for delete
@@ -1723,6 +1859,16 @@ export default function ManageInvoice() {
             </div>
           )}
 
+        {/* Scope Totals Pricing Section — New Building scopes billed as one total */}
+        {scopeTotalPrices.length > 0 && (
+          <ScopeTotalsPricing
+            lines={scopeTotalPrices}
+            locked={pricingLocked}
+            formatCurrency={formatCurrency}
+            onChange={handleScopeTotalPriceChange}
+          />
+        )}
+
         {/* Work Details Pricing Section */}
         <div className="bg-white rounded-lg shadow">
           <div className="p-6 border-b border-gray-200">
@@ -1771,6 +1917,13 @@ export default function ManageInvoice() {
                     const priceItem = workDetailPrices.find(
                       (p) => p.work_details_id === item.work_details_id,
                     );
+                    // Only New Building work is billed through a scope total.
+                    const inBilledScope =
+                      isScopeTotalWorkType(
+                        item.work_details?.work_order?.work_type,
+                      ) &&
+                      !!item.work_details?.work_scope &&
+                      billedScopeIds.has(item.work_details.work_scope.id);
                     const materials = (
                       item.work_details?.material_control || []
                     ).filter((mc) => !mc.deleted_at);
@@ -1865,11 +2018,27 @@ export default function ManageInvoice() {
                               );
                             }}
                             disabled={
-                              pricingLocked || !!item.work_details?.cancelled_at
+                              pricingLocked ||
+                              !!item.work_details?.cancelled_at ||
+                              (inBilledScope &&
+                                (priceItem?.unit_price ?? 0) === 0)
                             }
                             className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-right disabled:bg-gray-100 disabled:cursor-not-allowed"
                             placeholder="0"
                           />
+                          {inBilledScope && (
+                            <div
+                              className={`text-xs mt-1 text-right ${
+                                (priceItem?.unit_price ?? 0) > 0
+                                  ? "text-red-700"
+                                  : "text-gray-500"
+                              }`}
+                            >
+                              {(priceItem?.unit_price ?? 0) > 0
+                                ? "Billed in the scope total too: clear this price"
+                                : "Included in the scope total"}
+                            </div>
+                          )}
                           {item.work_details?.cancelled_at ? (
                             <div className="text-xs text-gray-500 mt-1 text-right inline-flex items-center gap-1 justify-end w-full">
                               <Ban className="w-3 h-3" /> Cancelled — billed at
@@ -1924,6 +2093,7 @@ export default function ManageInvoice() {
                 </h3>
                 <p className="text-sm text-gray-600 mt-1">
                   Work Details + General Services
+                  {scopeTotalPrices.length > 0 ? " + Scope Totals" : ""}
                 </p>
               </div>
               <div className="text-right">
@@ -1950,6 +2120,19 @@ export default function ManageInvoice() {
                       )}
                     </span>
                   </div>
+                  {scopeTotalPrices.length > 0 && (
+                    <div className="flex justify-between gap-8">
+                      <span className="text-amber-700">Scope Totals:</span>
+                      <span className="font-medium">
+                        {formatCurrency(
+                          scopeTotalPrices.reduce(
+                            (sum, item) => sum + item.payment_price,
+                            0,
+                          ),
+                        )}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

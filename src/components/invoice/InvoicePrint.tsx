@@ -10,6 +10,10 @@ import {
   groupServicesForInvoice,
   isTonService,
 } from "../../utils/generalServices";
+import {
+  formatScopeTotalQuantity,
+  scopeTotalsByScopeId,
+} from "../../utils/scopeTotals";
 import { CheckCircle2 } from "lucide-react";
 
 interface InvoicePrintProps {
@@ -43,6 +47,16 @@ const InvoicePrint = forwardRef<HTMLDivElement, InvoicePrintProps>(
         ) || 0
       );
     };
+
+    const scopeTotals = [
+      ...scopeTotalsByScopeId(invoice.bastp?.bastp_scope_totals).values(),
+    ];
+
+    const calculateScopeTotalsTotal = () =>
+      scopeTotals.reduce(
+        (sum, total) => sum + (Number(total.payment_price) || 0),
+        0,
+      );
 
     const calculateGeneralServicesTotal = () => {
       return (
@@ -267,6 +281,82 @@ const InvoicePrint = forwardRef<HTMLDivElement, InvoicePrintProps>(
                 </table>
               </td>
             </tr>
+
+            {/* Scope Totals Table — New Building scopes billed as one total */}
+            {scopeTotals.length > 0 && (
+              <tr>
+                <td>
+                  <div className="mb-4">
+                    <h3 className="font-semibold text-gray-900 mb-2 text-xs">
+                      Work Scope Totals
+                    </h3>
+                    <table className="content-table w-full border-collapse border border-gray-300 text-xs">
+                      <thead>
+                        <tr className="bg-gray-100">
+                          <th className="border border-gray-300 px-2 py-1 text-left font-semibold">
+                            No.
+                          </th>
+                          <th className="border border-gray-300 px-2 py-1 text-left font-semibold">
+                            Work Scope
+                          </th>
+                          <th className="border border-gray-300 px-2 py-1 text-center font-semibold">
+                            Qty
+                          </th>
+                          <th className="border border-gray-300 px-2 py-1 text-right font-semibold">
+                            Unit Price (IDR)
+                          </th>
+                          <th className="border border-gray-300 px-2 py-1 text-right font-semibold">
+                            Amount (IDR)
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {scopeTotals.map((total, index) => (
+                          <tr key={total.id}>
+                            <td className="border border-gray-300 px-2 py-1">
+                              {index + 1}
+                            </td>
+                            <td className="border border-gray-300 px-2 py-1">
+                              <div className="font-medium">
+                                {total.work_scope?.work_scope ||
+                                  `Scope ${total.work_scope_id}`}
+                              </div>
+                              {total.remarks && (
+                                <div className="text-gray-600 mt-0.5">
+                                  {total.remarks}
+                                </div>
+                              )}
+                            </td>
+                            <td className="border border-gray-300 px-2 py-1 text-center">
+                              {formatScopeTotalQuantity(total)}
+                            </td>
+                            <td className="border border-gray-300 px-2 py-1 text-right">
+                              {formatCurrency(Number(total.unit_price) || 0)}
+                            </td>
+                            <td className="border border-gray-300 px-2 py-1 text-right font-medium">
+                              {formatCurrency(Number(total.payment_price) || 0)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr className="bg-gray-50">
+                          <td
+                            colSpan={4}
+                            className="border border-gray-300 px-2 py-1.5 text-right font-semibold"
+                          >
+                            Subtotal Work Scope Totals:
+                          </td>
+                          <td className="border border-gray-300 px-2 py-1.5 text-right font-bold">
+                            {formatCurrency(calculateScopeTotalsTotal())}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                </td>
+              </tr>
+            )}
 
             {/* General Services Table */}
             {invoice.bastp?.general_services &&

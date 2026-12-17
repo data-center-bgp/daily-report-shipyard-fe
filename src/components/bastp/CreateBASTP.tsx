@@ -17,6 +17,14 @@ import {
 import { getLatestProgressRecord } from "../../utils/progressPercentage";
 import { suggestBastpNumber } from "../../utils/bastpNumbering";
 import GeneralServicesPicker from "./GeneralServicesPicker";
+import ScopeTotalsPicker, {
+  type ScopeOption,
+  type ScopeTotalInput,
+} from "./ScopeTotalsPicker";
+import {
+  SCOPE_TOTAL_UOMS,
+  isScopeTotalWorkType,
+} from "../../utils/scopeTotals";
 import type {
   GeneralServiceType,
   GeneralServiceInput,
@@ -72,9 +80,11 @@ interface WorkDetailsWithProgress extends WorkDetails {
     id: number;
     shipyard_wo_number: string;
     customer_wo_number: string;
+    work_type?: string | null;
     vessel?: Vessel;
     project?: { id: number; project_name: string };
   };
+  work_scope?: { id: number; work_scope: string } | null;
   location?: {
     id: number;
     location: string;
@@ -173,6 +183,12 @@ export default function CreateBASTP() {
   >([]);
   const [loadingServiceTypes, setLoadingServiceTypes] = useState(false);
 
+  // Scope totals (New Building only): a scope being present here means it is
+  // billed as one total instead of per work detail.
+  const [scopeTotals, setScopeTotals] = useState<
+    Record<number, ScopeTotalInput>
+  >({});
+
   // Fetch vessels
   const fetchVessels = useCallback(async () => {
     try {
@@ -262,10 +278,15 @@ export default function CreateBASTP() {
                 id,
                 location
               ),
+              work_scope:work_scope_id (
+                id,
+                work_scope
+              ),
               work_order (
                 id,
                 shipyard_wo_number,
                 customer_wo_number,
+                work_type,
                 vessel (
                   id,
                   name,
@@ -274,6 +295,14 @@ export default function CreateBASTP() {
                 )
               )
             )
+          ),
+          bastp_scope_totals (
+            id,
+            work_scope_id,
+            quantity,
+            uom,
+            remarks,
+            deleted_at
           ),
           general_services (
             id,
@@ -354,6 +383,25 @@ export default function CreateBASTP() {
           remarks: gs.remarks || "",
         }));
       setSelectedServices(servicesFromBastp);
+
+      const totalsFromBastp: Record<number, ScopeTotalInput> = {};
+      (data.bastp_scope_totals || [])
+        .filter((t: { deleted_at: string | null }) => !t.deleted_at)
+        .forEach(
+          (t: {
+            work_scope_id: number;
+            quantity: number;
+            uom: string;
+            remarks: string | null;
+          }) => {
+            totalsFromBastp[t.work_scope_id] = {
+              quantity: String(t.quantity),
+              uom: t.uom,
+              remarks: t.remarks || "",
+            };
+          },
+        );
+      setScopeTotals(totalsFromBastp);
     } catch (err) {
       console.error("Error fetching BASTP:", err);
       setError("Failed to load BASTP data");
@@ -379,6 +427,7 @@ export default function CreateBASTP() {
             id,
             shipyard_wo_number,
             customer_wo_number,
+            work_type,
             vessel:vessel_id!inner (
               id,
               name,
@@ -398,6 +447,10 @@ export default function CreateBASTP() {
           location:location_id (
             id,
             location
+          ),
+          work_scope:work_scope_id (
+            id,
+            work_scope
           )
         `,
         )
@@ -776,6 +829,51 @@ export default function CreateBASTP() {
     );
   };
 
+  // Scopes of the selected work details that can be billed as one total: New
+  // Building work only. A scope left out of this list is never saved, even if
+  // it was ticked before its work details were removed again.
+  const scopeOptions: ScopeOption[] = (() => {
+    const byScope = new Map<number, ScopeOption>();
+    selectedWorkDetails.forEach((wd) => {
+      if (!isScopeTotalWorkType(wd.work_order?.work_type) || !wd.work_scope) {
+        return;
+      }
+      const existing = byScope.get(wd.work_scope.id);
+      if (existing) {
+        existing.itemCount += 1;
+      } else {
+        byScope.set(wd.work_scope.id, {
+          id: wd.work_scope.id,
+          name: wd.work_scope.work_scope,
+          itemCount: 1,
+        });
+      }
+    });
+    return [...byScope.values()].sort((a, b) => a.name.localeCompare(b.name));
+  })();
+
+  const handleToggleScopeTotal = (scopeId: number) => {
+    setScopeTotals((prev) => {
+      const next = { ...prev };
+      if (next[scopeId]) {
+        delete next[scopeId];
+      } else {
+        next[scopeId] = { quantity: "", uom: SCOPE_TOTAL_UOMS[0], remarks: "" };
+      }
+      return next;
+    });
+  };
+
+  const handleScopeTotalChange = (
+    scopeId: number,
+    field: keyof ScopeTotalInput,
+    value: string,
+  ) => {
+    setScopeTotals((prev) =>
+      prev[scopeId] ? { ...prev, [scopeId]: { ...prev[scopeId], [field]: value } } : prev,
+    );
+  };
+
   // Handle add work detail
   const handleAddWorkDetail = (workDetail: WorkDetailsWithProgress) => {
     // Guard against the same work detail landing in the list twice — the
@@ -1029,6 +1127,25 @@ export default function CreateBASTP() {
       return;
     }
 
+    const tickedScopes = scopeOptions.filter((o) => scopeTotals[o.id]);
+    const invalidScope = tickedScopes.find(
+      (o) => !(Number(scopeTotals[o.id].quantity) > 0),
+    );
+    if (invalidScope) {
+      setError(
+        `${invalidScope.name} is billed as one total, so it needs a quantity above 0`,
+      );
+      return;
+    }
+    const scopeTotalRows = tickedScopes.map((o) => ({
+      work_scope_id: o.id,
+      quantity: Number(scopeTotals[o.id].quantity),
+      uom: scopeTotals[o.id].uom,
+      remarks: scopeTotals[o.id].remarks.trim() || null,
+      unit_price: 0,
+      payment_price: 0,
+    }));
+
     try {
       setSubmitting(true);
       setError(null);
@@ -1151,6 +1268,26 @@ export default function CreateBASTP() {
           if (servicesError) throw servicesError;
         }
 
+        // Scope totals are replaced the same way as the general services.
+        const { error: scopeDeleteError } = await supabase
+          .from("bastp_scope_totals")
+          .delete()
+          .eq("bastp_id", bastpId);
+        if (scopeDeleteError) throw scopeDeleteError;
+
+        if (scopeTotalRows.length > 0) {
+          const { error: scopeInsertError } = await supabase
+            .from("bastp_scope_totals")
+            .insert(
+              scopeTotalRows.map((row) => ({
+                ...row,
+                bastp_id: parseInt(bastpId),
+                user_id: userProfile.id,
+              })),
+            );
+          if (scopeInsertError) throw scopeInsertError;
+        }
+
         // Log the activity for update
         await ActivityLogService.logActivity({
           action: "update",
@@ -1227,6 +1364,19 @@ export default function CreateBASTP() {
               .insert(servicesToInsert);
 
             if (servicesError) throw servicesError;
+          }
+
+          if (scopeTotalRows.length > 0) {
+            const { error: scopeInsertError } = await supabase
+              .from("bastp_scope_totals")
+              .insert(
+                scopeTotalRows.map((row) => ({
+                  ...row,
+                  bastp_id: bastpData.id,
+                  user_id: userProfile.id,
+                })),
+              );
+            if (scopeInsertError) throw scopeInsertError;
           }
         } catch (linkError) {
           await supabase.from("bastp").delete().eq("id", bastpData.id);
@@ -1915,6 +2065,17 @@ export default function CreateBASTP() {
               </div>
             </div>
           </div>
+        )}
+
+        {/* Scope totals — New Building only */}
+        {formData.vessel_id > 0 && scopeOptions.length > 0 && (
+          <ScopeTotalsPicker
+            scopes={scopeOptions}
+            values={scopeTotals}
+            disabled={isLocked}
+            onToggle={handleToggleScopeTotal}
+            onChange={handleScopeTotalChange}
+          />
         )}
 
         {/* Submit Buttons */}

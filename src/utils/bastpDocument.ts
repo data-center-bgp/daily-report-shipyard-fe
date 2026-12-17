@@ -1,4 +1,5 @@
 import type { BASTPWithDetails } from "../types/bastp.types";
+import { scopeTotalsByScopeId } from "./scopeTotals";
 
 // Shared by the printed BASTP (BASTPPrint) and its Excel export, so both
 // documents always show the same items in the same order.
@@ -74,16 +75,29 @@ export function getBastpDocument(bastp: BASTPWithDetails) {
       .filter((name) => !CATEGORY_ORDER.includes(name))
       .sort((a, b) => a.localeCompare(b)),
   ];
-  const categories = orderedScopeNames.map((scopeName) => ({
-    scopeName,
-    items: activeItems.filter(
+  // A scope billed as one total (New Building) shows its quantity next to the
+  // heading, e.g. "Steelwork 204.780 Kg"; its items stay listed underneath.
+  const totalsByScope = scopeTotalsByScopeId(bastp.bastp_scope_totals);
+  const categories = orderedScopeNames.map((scopeName) => {
+    const items = activeItems.filter(
       (item) => item.work_scope?.work_scope === scopeName,
-    ),
-  }));
+    );
+    const scopeId = items[0]?.work_scope?.id;
+    const scopeTotal = scopeId ? totalsByScope.get(scopeId) : undefined;
+    return {
+      scopeName,
+      scopeTotal,
+      items,
+    };
+  });
   // Items with no work_scope at all still need to appear somewhere.
   const uncategorized = activeItems.filter((item) => !item.work_scope);
   if (uncategorized.length > 0) {
-    categories.push({ scopeName: "Lainnya", items: uncategorized });
+    categories.push({
+      scopeName: "Lainnya",
+      scopeTotal: undefined,
+      items: uncategorized,
+    });
   }
 
   return { noDisplay, firstWorkOrder, hasDockingDates, categories };

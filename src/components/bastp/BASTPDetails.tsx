@@ -7,6 +7,11 @@ import type { BASTPWithDetails } from "../../types/bastp.types";
 import { useAuth } from "../../hooks/useAuth";
 import BASTPPrint from "./BASTPPrint";
 import {
+  formatScopeTotalQuantity,
+  isScopeTotalWorkType,
+  scopeTotalsByScopeId,
+} from "../../utils/scopeTotals";
+import {
   formatServiceQuantity,
   isDateOnlyService,
   isFixedQuantityService,
@@ -27,6 +32,7 @@ import {
   User,
   Lock,
   Wrench,
+  Scale,
   Lightbulb,
   Package,
   Undo2,
@@ -179,6 +185,14 @@ export default function BASTPDetails() {
           )
         )
       )
+    ),
+    bastp_scope_totals (
+      id,
+      work_scope_id,
+      quantity,
+      uom,
+      remarks,
+      deleted_at
     ),
     general_services (
       id,
@@ -388,6 +402,9 @@ export default function BASTPDetails() {
   };
 
   const uniqueWorkOrders = bastp ? getUniqueWorkOrders() : [];
+
+  // Work scopes of this BASTP billed as one quantity (New Building).
+  const scopeTotalByScope = scopeTotalsByScopeId(bastp?.bastp_scope_totals);
 
   // Latest (non-deleted) review status for one work detail's own
   // work_verification history — this array is already scoped to a single
@@ -1001,6 +1018,17 @@ export default function BASTPDetails() {
                         {bwd.work_details?.work_scope && (
                           <p className="text-xs text-gray-500 mt-0.5">
                             {bwd.work_details.work_scope.work_scope}
+                            {isScopeTotalWorkType(
+                              bwd.work_details.work_order?.work_type,
+                            ) &&
+                              scopeTotalByScope.get(
+                                bwd.work_details.work_scope.id,
+                              ) && (
+                              <span className="text-blue-700">
+                                {" "}
+                                · billed as one total
+                              </span>
+                            )}
                           </p>
                         )}
                       </td>
@@ -1161,6 +1189,61 @@ export default function BASTPDetails() {
         </div>
       </div>
         </>
+      )}
+
+      {/* Scope Totals Section — New Building scopes billed as one quantity */}
+      {scopeTotalByScope.size > 0 && (
+        <div className="bg-white rounded-lg shadow">
+          <div className="p-6 border-b border-gray-200">
+            <h2 className="text-xl font-semibold text-gray-900 flex items-center gap-2">
+              <Scale className="w-5 h-5" aria-hidden="true" /> Scope Totals
+            </h2>
+            <p className="text-sm text-gray-600 mt-1">
+              Work scopes billed as one quantity. Their work details stay listed
+              above without a price, and Finance prices the whole scope on the
+              invoice.
+            </p>
+          </div>
+          <div className="p-6 overflow-x-auto">
+            <table className="min-w-full divide-y divide-gray-200">
+              <thead className="bg-gray-50">
+                <tr>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                    Work Scope
+                  </th>
+                  <th className="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">
+                    Quantity
+                  </th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                    Remarks
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="bg-white divide-y divide-gray-200">
+                {[...scopeTotalByScope.values()].map((total) => {
+                  const scopeName = (bastp?.bastp_work_details || []).find(
+                    (bwd) => bwd.work_details?.work_scope?.id === total.work_scope_id,
+                  )?.work_details?.work_scope?.work_scope;
+                  return (
+                    <tr key={total.id}>
+                      <td className="px-6 py-4 text-sm font-medium text-gray-900">
+                        {scopeName || `Scope ${total.work_scope_id}`}
+                      </td>
+                      <td className="px-6 py-4 text-center">
+                        <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-100 text-blue-800">
+                          {formatScopeTotalQuantity(total)}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 text-sm text-gray-600">
+                        {total.remarks || "-"}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
 
       {/* General Services Section */}

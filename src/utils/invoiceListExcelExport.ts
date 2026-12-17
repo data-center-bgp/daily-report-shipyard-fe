@@ -54,6 +54,7 @@ const COLUMNS: Column[] = [
   { header: "Payment Status", width: 12, kind: "text" },
   { header: "Payment Date", width: 13, kind: "date" },
   { header: "General Services (IDR)", width: 19, kind: "money" },
+  { header: "Scope Totals (IDR)", width: 19, kind: "money" },
   { header: "Work Details (IDR)", width: 19, kind: "money" },
   { header: "Subtotal Before Tax (IDR)", width: 21, kind: "money" },
   { header: "PPN (IDR)", width: 14, kind: "money" },
@@ -146,6 +147,11 @@ export async function buildInvoiceListWorkbook(
     const generalServices = sum(
       (inv.bastp?.general_services || []).map((s) => s.payment_price),
     );
+    const scopeTotals = sum(
+      (inv.bastp?.bastp_scope_totals || [])
+        .filter((t) => !t.deleted_at)
+        .map((t) => t.payment_price),
+    );
     const workDetails = sum(
       (inv.invoice_work_details || []).map((w) => w.payment_price),
     );
@@ -168,6 +174,7 @@ export async function buildInvoiceListWorkbook(
         ? (toExcelDate(inv.payment_date) as Date | string | null)
         : null,
       generalServices,
+      scopeTotals,
       workDetails,
       Number(inv.total_price_before) || 0,
       Number(inv.ppn) || 0,
@@ -222,6 +229,15 @@ export async function buildInvoiceListWorkbook(
         switch (column.header) {
           case "General Services (IDR)":
             return total + sum((inv.bastp?.general_services || []).map((s) => s.payment_price));
+          case "Scope Totals (IDR)":
+            return (
+              total +
+              sum(
+                (inv.bastp?.bastp_scope_totals || [])
+                  .filter((t) => !t.deleted_at)
+                  .map((t) => t.payment_price),
+              )
+            );
           case "Work Details (IDR)":
             return total + sum((inv.invoice_work_details || []).map((w) => w.payment_price));
           case "Subtotal Before Tax (IDR)":

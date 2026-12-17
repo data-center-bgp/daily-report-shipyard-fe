@@ -89,6 +89,15 @@ export default function InvoiceList() {
               type,
               company
             ),
+            bastp_scope_totals (
+              id,
+              work_scope_id,
+              quantity,
+              uom,
+              unit_price,
+              payment_price,
+              deleted_at
+            ),
             general_services (
               id,
               service_type_id,

@@ -5,6 +5,10 @@ import type { Invoice, InvoiceReturnTarget } from "../../types/invoiceTypes";
 import { useReactToPrint } from "react-to-print";
 import InvoicePrint from "./InvoicePrint";
 import BastpPrintButton from "../bastp/BastpPrintButton";
+import {
+  formatScopeTotalQuantity,
+  scopeTotalsByScopeId,
+} from "../../utils/scopeTotals";
 import { useAuth } from "../../hooks/useAuth";
 import { ActivityLogService } from "../../services/activityLogService";
 import {
@@ -26,6 +30,7 @@ import {
   CheckCircle2,
   Clock,
   Wrench,
+  Scale,
   X,
   Lock,
   ExternalLink,
@@ -125,6 +130,20 @@ export default function InvoiceDetails() {
               name,
               type,
               company
+            ),
+            bastp_scope_totals (
+              id,
+              work_scope_id,
+              quantity,
+              uom,
+              remarks,
+              unit_price,
+              payment_price,
+              deleted_at,
+              work_scope:work_scope_id (
+                id,
+                work_scope
+              )
             ),
             general_services (
               id,
@@ -368,6 +387,13 @@ export default function InvoiceDetails() {
       ) || 0
     );
   };
+
+  const scopeTotals = [
+    ...scopeTotalsByScopeId(invoice?.bastp?.bastp_scope_totals).values(),
+  ];
+
+  const calculateScopeTotalsTotal = () =>
+    scopeTotals.reduce((sum, total) => sum + (Number(total.payment_price) || 0), 0);
 
   const calculateGeneralServicesTotal = () => {
     return (
@@ -781,6 +807,81 @@ export default function InvoiceDetails() {
             </div>
           </div>
 
+          {/* Scope Totals Pricing — New Building scopes billed as one total */}
+          {scopeTotals.length > 0 && (
+            <div className="bg-white rounded-lg shadow p-6">
+              <h2 className="text-xl font-semibold text-gray-900 mb-4 flex items-center gap-2">
+                <Scale className="w-5 h-5" aria-hidden="true" /> Scope Totals &
+                Pricing
+              </h2>
+              <div className="overflow-x-auto">
+                <table className="min-w-full divide-y divide-gray-200">
+                  <thead className="bg-gray-50">
+                    <tr>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                        Work Scope
+                      </th>
+                      <th className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase">
+                        Quantity
+                      </th>
+                      <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">
+                        Unit Price
+                      </th>
+                      <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase">
+                        Amount
+                      </th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">
+                        Remarks
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="bg-white divide-y divide-gray-200">
+                    {scopeTotals.map((total) => (
+                      <tr key={total.id} className="hover:bg-gray-50">
+                        <td className="px-4 py-4 text-sm font-medium text-gray-900">
+                          {total.work_scope?.work_scope ||
+                            `Scope ${total.work_scope_id}`}
+                        </td>
+                        <td className="px-4 py-4 text-center">
+                          <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-100 text-blue-800">
+                            {formatScopeTotalQuantity(total)}
+                          </span>
+                        </td>
+                        <td className="px-4 py-4 text-right text-sm text-gray-900">
+                          {formatCurrency(Number(total.unit_price) || 0)}
+                          <span className="text-xs text-gray-500">
+                            {" "}
+                            / {total.uom}
+                          </span>
+                        </td>
+                        <td className="px-4 py-4 text-right text-sm font-bold text-green-900">
+                          {formatCurrency(Number(total.payment_price) || 0)}
+                        </td>
+                        <td className="px-4 py-4 text-sm text-gray-600">
+                          {total.remarks || "-"}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="bg-gray-50">
+                    <tr>
+                      <td
+                        colSpan={3}
+                        className="px-4 py-4 text-right font-semibold text-gray-900"
+                      >
+                        Subtotal (Scope Totals):
+                      </td>
+                      <td className="px-4 py-4 text-right text-base font-bold text-green-900">
+                        {formatCurrency(calculateScopeTotalsTotal())}
+                      </td>
+                      <td></td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          )}
+
           {/* General Services Pricing */}
           {invoice.bastp?.general_services &&
             invoice.bastp.general_services.length > 0 && (
@@ -1094,6 +1195,7 @@ export default function InvoiceDetails() {
                   </h3>
                   <p className="text-sm text-gray-600 mt-1">
                     Work Details + General Services
+                    {scopeTotals.length > 0 ? " + Scope Totals" : ""}
                   </p>
                 </div>
                 <div className="text-right">
@@ -1110,6 +1212,14 @@ export default function InvoiceDetails() {
                         {formatCurrency(calculateGeneralServicesTotal())}
                       </span>
                     </div>
+                    {scopeTotals.length > 0 && (
+                      <div className="flex justify-between gap-8">
+                        <span className="text-amber-700">Scope Totals:</span>
+                        <span className="font-medium">
+                          {formatCurrency(calculateScopeTotalsTotal())}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

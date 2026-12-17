@@ -1,3 +1,4 @@
+import type { BastpScopeTotal } from "./bastp.types";
 import type { GeneralService } from "./generalService.types";
 import type { MaterialControlWithDetails } from "./materialControl.types";
 import type { ReturnTarget } from "./navigation";
@@ -77,6 +78,7 @@ export interface Invoice {
       company: string;
     };
     general_services?: GeneralService[];
+    bastp_scope_totals?: BastpScopeTotal[];
   };
   profiles?: {
     id: number;

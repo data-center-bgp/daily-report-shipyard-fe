@@ -12,6 +12,7 @@ import {
   formatMaterialTotal,
 } from "./materialCalculations";
 import { downloadXlsx, loadImage } from "./excelShared";
+import { scopeTotalsByScopeId } from "./scopeTotals";
 
 // Same content and order as the printed invoice (InvoicePrint), laid out as
 // one editable sheet. Amounts and quantities sit in their own numeric cells
@@ -223,6 +224,51 @@ export async function buildInvoiceWorkbook(
     }
   });
   blank();
+
+  // ── Scope totals (New Building scopes billed as one total) ────────────
+  const scopeTotals = [
+    ...scopeTotalsByScopeId(invoice.bastp?.bastp_scope_totals).values(),
+  ];
+  if (scopeTotals.length > 0) {
+    mergedRow("Work Scope Totals", 1, LAST_COL, { font: { bold: true } });
+    tableHeader(
+      ["No.", "Work Scope", "", "Qty", "Unit", "Unit Price (IDR)", "Amount (IDR)"],
+      true,
+    );
+    let firstRow = 0;
+    let lastRow = 0;
+    let total = 0;
+    scopeTotals.forEach((scopeTotal, index) => {
+      const name = [
+        scopeTotal.work_scope?.work_scope || `Scope ${scopeTotal.work_scope_id}`,
+        ...(scopeTotal.remarks ? [scopeTotal.remarks] : []),
+      ].join("\n");
+      const row = ws.addRow([
+        index + 1,
+        name,
+        "",
+        Number(scopeTotal.quantity) || 0,
+        scopeTotal.uom,
+        Number(scopeTotal.unit_price) || 0,
+        Number(scopeTotal.payment_price) || 0,
+      ]);
+      ws.mergeCells(row.number, 2, row.number, 3);
+      row.height = rowHeightFor(name, 66); // columns B:C together
+      borderRow(row);
+      row.getCell(1).alignment = { vertical: "top", horizontal: "left" };
+      row.getCell(4).numFmt = "#,##0.##";
+      row.getCell(4).alignment = { vertical: "top", horizontal: "center" };
+      row.getCell(5).alignment = { vertical: "top", horizontal: "center" };
+      row.getCell(6).numFmt = "#,##0.##";
+      row.getCell(7).numFmt = MONEY_FORMAT;
+      row.getCell(7).font = { bold: true };
+      if (firstRow === 0) firstRow = row.number;
+      lastRow = row.number;
+      total += Number(scopeTotal.payment_price) || 0;
+    });
+    subtotalRow("Subtotal Work Scope Totals:", firstRow, lastRow, total);
+    blank();
+  }
 
   // ── General services ─────────────────────────────────────────────────
   const serviceLines = groupServicesForInvoice(invoice.bastp?.general_services || []);

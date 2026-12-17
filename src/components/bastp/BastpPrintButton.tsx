@@ -138,6 +138,14 @@ export default function BastpPrintButton({
         )
       )
     ),
+    bastp_scope_totals (
+      id,
+      work_scope_id,
+      quantity,
+      uom,
+      remarks,
+      deleted_at
+    ),
     general_services (
       id,
       service_type_id,

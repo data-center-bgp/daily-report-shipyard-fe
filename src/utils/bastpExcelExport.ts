@@ -8,6 +8,7 @@ import {
 import { UOM_LABEL, serviceUom, sortServices } from "./generalServices";
 import { formatMaterialDimensionDisplay } from "./materialCalculations";
 import { loadImage } from "./excelShared";
+import { formatScopeTotalQuantity } from "./scopeTotals";
 
 // Same content and order as the printed BASTP (BASTPPrint), laid out as one
 // editable sheet. Quantities sit in their own numeric cells so they can be
@@ -212,7 +213,16 @@ ${date}` : ""}`,
   tableHeader(["No", "Work Order Description / Uraian Perintah Kerja", "QTY", "UOM", "Remarks"]);
   categories.forEach((category, categoryIndex) => {
     const catRow = bordered(
-      ws.addRow([categoryIndex + 1, category.scopeName.toUpperCase(), "", "", ""]),
+      ws.addRow([
+        categoryIndex + 1,
+        // The unit keeps its casing ("Kg"), like the printed BASTP.
+        category.scopeTotal
+          ? `${category.scopeName.toUpperCase()} ${formatScopeTotalQuantity(category.scopeTotal)}`
+          : category.scopeName.toUpperCase(),
+        "",
+        "",
+        "",
+      ]),
     );
     catRow.font = { bold: true };
     for (let c = 1; c <= LAST_COL; c++) catRow.getCell(c).fill = CATEGORY_FILL;
