@@ -4,6 +4,7 @@ import { useReactToPrint } from "react-to-print";
 import {
   AlertTriangle,
   ArrowLeft,
+  Calculator,
   CheckCircle2,
   Lock,
   Printer,
@@ -17,6 +18,8 @@ import { useAuth } from "../../hooks/useAuth";
 import { ActivityLogService } from "../../services/activityLogService";
 import { PageSkeleton } from "../common/Skeleton";
 import QuotationPrint from "./QuotationPrint";
+import QuotationPriceHelper from "./QuotationPriceHelper";
+import { iconButton } from "../common/ledgerUi";
 import DeleteQuotationDialog from "./DeleteQuotationDialog";
 import {
   QUOTATION_STATUS,
@@ -26,11 +29,14 @@ import {
   secondaryButton,
 } from "./quotationStatus";
 import type {
+  PriceHelperState,
   QuotationHeaderFields,
   QuotationLine,
   QuotationRow,
 } from "../../types/quotation.types";
 import {
+  EMPTY_PRICE_HELPER,
+  QUOTATION_UOM_SUGGESTIONS,
   describeDeadline,
   formatQuantity,
   formatQuotationDate,
@@ -73,17 +79,25 @@ const headerFrom = (q: QuotationRow): QuotationHeaderFields => {
 };
 
 interface LineEdit {
+  quantity: string;
+  uom: string;
   unit_price: string;
   remarks: string;
 }
 
 const priceText = (n: number | null) => (n === null ? "" : String(n));
+const quantityText = priceText;
 const toPrice = (text: string): number | null => {
   const trimmed = text.trim();
   if (trimmed === "") return null;
   const n = Number(trimmed);
   return Number.isFinite(n) && n >= 0 ? n : null;
 };
+// A volume is typed the same way as a price: blank means not set.
+const toQuantity = toPrice;
+// Something was typed that is not a number of 0 or more.
+const isBadNumber = (text: string) => text.trim() !== "" && toPrice(text) === null;
+const toUom = (text: string): string | null => (text.trim() === "" ? null : text.trim());
 
 function Field({
   label,
@@ -119,6 +133,10 @@ export default function QuotationEditor() {
   const [header, setHeader] = useState<QuotationHeaderFields | null>(null);
   const [savedHeader, setSavedHeader] = useState<QuotationHeaderFields | null>(null);
   const [edits, setEdits] = useState<Record<number, LineEdit>>({});
+  // The line whose price calculator is open, and the figures last typed for
+  // each line so reopening it brings them back. Never saved.
+  const [helperLineId, setHelperLineId] = useState<number | null>(null);
+  const helperMemory = useRef<Record<number, PriceHelperState>>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<null | "save" | "issue" | "revise" | "sync">(null);
   const [error, setError] = useState<string | null>(null);
@@ -217,15 +235,22 @@ export default function QuotationEditor() {
     () =>
       lines.map((line) => {
         const edit = edits[line.id];
+        const quantity = edit ? toQuantity(edit.quantity) : line.quantity;
+        const uom = edit ? toUom(edit.uom) : line.uom;
         const unit_price = edit ? toPrice(edit.unit_price) : line.unit_price;
         const remarks = edit ? edit.remarks : (line.remarks ?? "");
-        return { ...line, unit_price, remarks: remarks === "" ? null : remarks };
+        return { ...line, quantity, uom, unit_price, remarks: remarks === "" ? null : remarks };
       }),
     [lines, edits],
   );
 
   const total = lineValues.reduce((sum, l) => sum + lineTotal(l.quantity, l.unit_price), 0);
   const pricedCount = lineValues.filter((l) => l.unit_price !== null).length;
+  // A price with no volume adds nothing to the total, which is easy to miss.
+  const unsizedCount = lineValues.filter(
+    (l) => l.unit_price !== null && !(l.quantity !== null && l.quantity > 0),
+  ).length;
+  const helperIndex = helperLineId === null ? -1 : lines.findIndex((l) => l.id === helperLineId);
   const cancelledLines = lines.filter(
     (l) => l.work_detail && (l.work_detail.cancelled_at || l.work_detail.deleted_at),
   );
@@ -236,6 +261,8 @@ export default function QuotationEditor() {
   const setLineEdit = (line: QuotationLine, patch: Partial<LineEdit>) =>
     setEdits((prev) => {
       const current = prev[line.id] ?? {
+        quantity: quantityText(line.quantity),
+        uom: line.uom ?? "",
         unit_price: priceText(line.unit_price),
         remarks: line.remarks ?? "",
       };
@@ -255,6 +282,13 @@ export default function QuotationEditor() {
     setBusy("save");
     setError(null);
     try {
+      const badLine = Object.entries(edits).find(
+        ([, edit]) => isBadNumber(edit.quantity) || isBadNumber(edit.unit_price),
+      );
+      if (badLine) {
+        const position = lines.findIndex((l) => l.id === Number(badLine[0])) + 1;
+        throw new Error(`Line ${position}: volume and price must be numbers of 0 or more.`);
+      }
       if (headerDirty) {
         const payload: Record<string, string | null> = {};
         HEADER_KEYS.forEach((key) => {
@@ -276,6 +310,8 @@ export default function QuotationEditor() {
             supabase
               .from("quotation_lines")
               .update({
+                quantity: toQuantity(edit.quantity),
+                uom: toUom(edit.uom),
                 unit_price: toPrice(edit.unit_price),
                 remarks: edit.remarks.trim() === "" ? null : edit.remarks.trim(),
                 updated_by: profile.id,
@@ -295,7 +331,7 @@ export default function QuotationEditor() {
           recordId: quotation.id,
           description: `Saved quotation ${header.quotation_number || `#${quotation.id}`}${
             changed.length > 0
-              ? `: ${changed.length} price line${changed.length === 1 ? "" : "s"} changed`
+              ? `: ${changed.length} line${changed.length === 1 ? "" : "s"} changed (volume, unit or price)`
               : headerDirty
                 ? ": document details changed"
                 : ""
@@ -607,7 +643,16 @@ export default function QuotationEditor() {
             <p className="text-sm text-slate-600">
               {pricedCount} of {lines.length} priced. A line left empty prints as TBI (to be
               informed) and counts as zero.
+              {editable &&
+                " Volume and unit can be changed here too. The calculator button beside a price shows a reference price from cost; type the price you quote yourself."}
             </p>
+            {unsizedCount > 0 && (
+              <p className="mt-1 flex items-center gap-1 text-sm font-medium text-amber-900">
+                <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                {unsizedCount} priced line{unsizedCount === 1 ? " has" : "s have"} no volume, so{" "}
+                {unsizedCount === 1 ? "it adds" : "they add"} nothing to the total.
+              </p>
+            )}
           </div>
           {editable && (
             <button
@@ -649,6 +694,11 @@ export default function QuotationEditor() {
           </div>
         </fieldset>
 
+        <datalist id="quotation-uoms">
+          {QUOTATION_UOM_SUGGESTIONS.map((unit) => (
+            <option key={unit} value={unit} />
+          ))}
+        </datalist>
         <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
           <div className="relative overflow-x-auto">
             <table className="table-stack min-w-full divide-y divide-slate-200">
@@ -690,8 +740,14 @@ export default function QuotationEditor() {
                   const changed =
                     original.work_detail &&
                     !cancelled &&
-                    (original.work_detail.description !== original.description ||
-                      Number(original.work_detail.quantity ?? 0) !== Number(original.quantity ?? 0));
+                    original.work_detail.description !== original.description;
+                  // The volume and unit are PPIC's own estimate, so they may differ
+                  // from the work detail on purpose; show it quietly, not as a warning.
+                  const differsFromWorkDetail =
+                    original.work_detail &&
+                    !cancelled &&
+                    (Number(original.work_detail.quantity ?? 0) !== Number(line.quantity ?? 0) ||
+                      (original.work_detail.uom ?? "") !== (line.uom ?? ""));
                   const edit = edits[original.id];
                   return (
                     <tr key={original.id} className={cancelled ? "bg-amber-50" : ""}>
@@ -708,30 +764,74 @@ export default function QuotationEditor() {
                         )}
                         {changed && (
                           <div className="mt-1 text-xs text-slate-600">
-                            The work detail changed since: now “{original.work_detail?.description}”,{" "}
-                            {formatQuantity(original.work_detail?.quantity)}{" "}
-                            {original.work_detail?.uom ?? ""}
+                            The work detail was reworded since: now “{original.work_detail?.description}”
                           </div>
                         )}
                       </td>
-                      <td data-label="Volume" className="whitespace-nowrap px-3 py-2 text-sm tabular-nums text-slate-900">
-                        {formatQuantity(original.quantity)}
+                      <td data-label="Volume" className="px-3 py-2 text-sm text-slate-900">
+                        {editable ? (
+                          <>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min={0}
+                              step="any"
+                              aria-label={`Volume for line ${index + 1}`}
+                              className={`${fieldClass} min-w-0 text-right tabular-nums md:w-28 md:min-w-[6rem]`}
+                              value={edit ? edit.quantity : quantityText(original.quantity)}
+                              onChange={(e) => setLineEdit(original, { quantity: e.target.value })}
+                            />
+                            {differsFromWorkDetail && (
+                              <div className="mt-1 text-xs text-slate-600">
+                                Work detail: {formatQuantity(original.work_detail?.quantity)}{" "}
+                                {original.work_detail?.uom ?? ""}
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <span className="whitespace-nowrap tabular-nums">
+                            {formatQuantity(original.quantity)}
+                          </span>
+                        )}
                       </td>
                       <td data-label="Unit" className="px-3 py-2 text-sm text-slate-900">
-                        {original.uom ?? ""}
-                      </td>
-                      <td data-label="Price per unit (Rp)" className="px-3 py-2">
                         {editable ? (
                           <input
-                            type="number"
-                            inputMode="decimal"
-                            min={0}
-                            step="any"
-                            aria-label={`Price per unit for line ${index + 1}`}
-                            className={`${fieldClass} w-40 min-w-[9rem] text-right tabular-nums`}
-                            value={edit ? edit.unit_price : priceText(original.unit_price)}
-                            onChange={(e) => setLineEdit(original, { unit_price: e.target.value })}
+                            list="quotation-uoms"
+                            maxLength={20}
+                            aria-label={`Unit for line ${index + 1}`}
+                            className={`${fieldClass} min-w-0 md:w-24 md:min-w-[5rem]`}
+                            value={edit ? edit.uom : (original.uom ?? "")}
+                            onChange={(e) => setLineEdit(original, { uom: e.target.value })}
+                            placeholder="e.g. Hari"
                           />
+                        ) : (
+                          (original.uom ?? "")
+                        )}
+                      </td>
+                      <td data-label="Price per unit (Rp)" className="px-3 py-2 max-md:col-span-2">
+                        {editable ? (
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min={0}
+                              step="any"
+                              aria-label={`Price per unit for line ${index + 1}`}
+                              className={`${fieldClass} min-w-0 flex-1 text-right tabular-nums md:w-40 md:min-w-[9rem] md:flex-none`}
+                              value={edit ? edit.unit_price : priceText(original.unit_price)}
+                              onChange={(e) => setLineEdit(original, { unit_price: e.target.value })}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setHelperLineId(original.id)}
+                              aria-label={`Open the price calculator for line ${index + 1}`}
+                              title="Price calculator (reference only)"
+                              className={`${iconButton} shrink-0 cursor-pointer border border-slate-300 bg-white`}
+                            >
+                              <Calculator className="h-5 w-5" aria-hidden="true" />
+                            </button>
+                          </div>
                         ) : (
                           <span className="text-sm tabular-nums text-slate-900">
                             {original.unit_price === null ? "TBI" : formatRupiah(original.unit_price)}
@@ -748,7 +848,7 @@ export default function QuotationEditor() {
                         {editable ? (
                           <input
                             aria-label={`Remark for line ${index + 1}`}
-                            className={`${fieldClass} w-48 min-w-[10rem]`}
+                            className={`${fieldClass} min-w-0 md:w-48 md:min-w-[10rem]`}
                             value={edit ? edit.remarks : (original.remarks ?? "")}
                             onChange={(e) => setLineEdit(original, { remarks: e.target.value })}
                             placeholder="e.g. include blast & paint"
@@ -788,6 +888,21 @@ export default function QuotationEditor() {
           </div>
         </div>
       </section>
+
+      {helperIndex >= 0 && (
+        <QuotationPriceHelper
+          key={helperLineId}
+          lineNumber={helperIndex + 1}
+          description={lines[helperIndex].description}
+          quantity={lineValues[helperIndex].quantity}
+          uom={lineValues[helperIndex].uom}
+          initial={helperMemory.current[lines[helperIndex].id] ?? EMPTY_PRICE_HELPER}
+          onClose={() => setHelperLineId(null)}
+          onChange={(state) => {
+            helperMemory.current[lines[helperIndex].id] = state;
+          }}
+        />
+      )}
 
       <section aria-label="Quotation details" className="space-y-5 rounded-lg border border-slate-200 bg-white p-4 sm:p-6">
         <div>

@@ -4,6 +4,7 @@ import {
   parseISODateUTC,
 } from "./indonesianHolidays";
 import { workTypeGroup } from "../constants/workTypes";
+import type { PriceHelperState } from "../types/quotation.types";
 
 // Docking work orders get a deadline for their quotation. Every other kind of
 // work is still tracked, but never flagged.
@@ -118,6 +119,85 @@ export const lineTotal = (
   quantity: number | null | undefined,
   unitPrice: number | null | undefined,
 ) => (unitPrice === null || unitPrice === undefined ? 0 : (quantity ?? 0) * unitPrice);
+
+// Units PPIC reaches for when pricing. A quotation line takes any text, so
+// these are only suggestions; the first block matches what work details use.
+export const QUOTATION_UOM_SUGGESTIONS = [
+  "Ls",
+  "Unit",
+  "Pcs",
+  "Lbr",
+  "Set",
+  "Kali",
+  "Hari",
+  "Bulan",
+  "Kg",
+  "Ton",
+  "m\u00b2",
+  "m",
+  "Layer",
+];
+
+// How a unit price is worked out from cost, as PPIC's estimate sheet does it:
+// (material + labour per unit) plus a markup. The three markups are the ones
+// the sheet carries as columns; a custom percentage is allowed too.
+export const PRICE_MARKUP_PRESETS = [30, 40, 60] as const;
+
+export const PRICE_ROUNDING_STEPS = [1, 1000, 10000, 100000, 500000] as const;
+
+export const EMPTY_PRICE_HELPER: PriceHelperState = {
+  material: "",
+  labour: "",
+  materialSame: true,
+  materialQty: "",
+  labourSame: true,
+  labourQty: "",
+  markup: "60",
+  custom: "",
+  roundTo: 1,
+};
+
+export interface PriceCalculationInput {
+  materialPerUnit: number;
+  labourPerUnit: number;
+  // How much material and labour the work needs; not always the line volume.
+  materialQty: number;
+  labourQty: number;
+  // The line's volume: the price is quoted per one of these.
+  volume: number;
+  markupPercent: number;
+  roundTo: number;
+}
+
+export interface PriceCalculation {
+  materialTotal: number;
+  labourTotal: number;
+  cost: number;
+  costPerUnit: number;
+  price: number;
+}
+
+// Total cost of the line, its cost per unit of the line volume, and the price
+// that follows from it, rounded to a whole rupiah at least (the sheet's
+// decimals are just floating-point noise). Without a volume there is no
+// "per unit", so the per-unit figures stay zero.
+export function calculateUnitPrice({
+  materialPerUnit,
+  labourPerUnit,
+  materialQty,
+  labourQty,
+  volume,
+  markupPercent,
+  roundTo,
+}: PriceCalculationInput): PriceCalculation {
+  const materialTotal = materialPerUnit * materialQty;
+  const labourTotal = labourPerUnit * labourQty;
+  const cost = materialTotal + labourTotal;
+  const costPerUnit = volume > 0 ? cost / volume : 0;
+  const step = roundTo >= 1 ? roundTo : 1;
+  const raw = costPerUnit * (1 + markupPercent / 100);
+  return { materialTotal, labourTotal, cost, costPerUnit, price: Math.round(raw / step) * step };
+}
 
 // "1 - 2" style label: the revision shown next to a number, if any.
 export const revisionLabel = (revisionNo: number) =>

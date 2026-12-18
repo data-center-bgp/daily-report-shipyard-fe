@@ -90,3 +90,22 @@ export interface QuotationLine {
     deleted_at: string | null;
   } | null;
 }
+
+// What PPIC typed into the price calculator for one line. It lives only on the
+// page (so reopening a line brings the figures back); it is never saved,
+// because the quotation keeps just the price.
+export interface PriceHelperState {
+  material: string;
+  labour: string;
+  // How much material and labour the work needs can differ from the line's
+  // volume. "Same" follows the volume on the line; otherwise the typed amount
+  // is used.
+  materialSame: boolean;
+  materialQty: string;
+  labourSame: boolean;
+  labourQty: string;
+  // "30" | "40" | "60", or "custom" to use the percentage typed below it.
+  markup: string;
+  custom: string;
+  roundTo: number;
+}
