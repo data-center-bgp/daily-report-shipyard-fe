@@ -1234,11 +1234,35 @@ export default function InvoiceDetails() {
                 </div>
               </div>
 
+              {/* Down payment (New Building) */}
+              {Number(invoice.down_payment) > 0 && (
+                <div className="bg-white/50 rounded-lg p-4 space-y-2">
+                  <div className="flex justify-between items-center text-sm">
+                    <span className="text-gray-700">Down Payment (DP)</span>
+                    <span className="font-medium text-red-900">
+                      - {formatCurrency(Number(invoice.down_payment))}
+                    </span>
+                  </div>
+                  <div className="flex justify-between items-center text-sm font-semibold">
+                    <span className="text-gray-900">
+                      Subtotal After DP (Before Tax)
+                    </span>
+                    <span className="text-blue-900">
+                      {formatCurrency(
+                        (invoice.total_price_before || 0) -
+                          Number(invoice.down_payment),
+                      )}
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* Tax Breakdown */}
               <div className="bg-white/50 rounded-lg p-4 space-y-2">
                 <div className="flex justify-between items-center text-sm">
                   <span className="text-gray-700">
-                    PPN (11% of Subtotal)
+                    PPN (11% of Subtotal
+                    {Number(invoice.down_payment) > 0 ? ", before DP" : ""})
                     {invoice.ppn_applicable === false && " — Not Applied"}
                   </span>
                   <span className="font-medium text-gray-900">
@@ -1246,7 +1270,10 @@ export default function InvoiceDetails() {
                   </span>
                 </div>
                 <div className="flex justify-between items-center text-sm">
-                  <span className="text-gray-700">PPh 23 (2% of Subtotal)</span>
+                  <span className="text-gray-700">
+                    PPh 23 (2% of Subtotal
+                    {Number(invoice.down_payment) > 0 ? ", before DP" : ""})
+                  </span>
                   <span className="font-medium text-gray-900">
                     {formatCurrency(invoice.pph_23 || 0)}
                   </span>
@@ -1260,7 +1287,9 @@ export default function InvoiceDetails() {
                     Grand Total (After Tax)
                   </h3>
                   <p className="text-xs text-gray-600 mt-1">
-                    Subtotal + PPN - PPh 23
+                    {Number(invoice.down_payment) > 0
+                      ? "Subtotal - DP + PPN - PPh 23"
+                      : "Subtotal + PPN - PPh 23"}
                   </p>
                 </div>
                 <div className="text-right">

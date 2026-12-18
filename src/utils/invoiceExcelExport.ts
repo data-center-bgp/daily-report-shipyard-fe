@@ -415,6 +415,16 @@ export async function buildInvoiceWorkbook(
     fill: BEFORE_TAX_FILL,
     bold: true,
   });
+  const downPayment = Number(invoice.down_payment) || 0;
+  if (downPayment > 0) {
+    // Tax below stays on the full subtotal; the DP comes off afterwards.
+    totalRow("Down Payment (DP):", downPayment, { format: '"- "#,##0' });
+    totalRow(
+      "Subtotal After DP (Before Tax):",
+      (invoice.total_price_before || 0) - downPayment,
+      { fill: BEFORE_TAX_FILL, bold: true },
+    );
+  }
   totalRow(
     invoice.ppn_applicable === false ? "PPN (Not Applied):" : "PPN (11%):",
     invoice.ppn || 0,

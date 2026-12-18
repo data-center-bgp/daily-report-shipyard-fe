@@ -59,6 +59,7 @@ const COLUMNS: Column[] = [
   { header: "Subtotal Before Tax (IDR)", width: 21, kind: "money" },
   { header: "PPN (IDR)", width: 14, kind: "money" },
   { header: "PPh 23 (IDR)", width: 15, kind: "money" },
+  { header: "Down Payment (IDR)", width: 18, kind: "money" },
   { header: "Grand Total After Tax (IDR)", width: 23, kind: "money" },
   { header: "Work Details (count)", width: 11, kind: "count" },
   { header: "Remarks", width: 34, kind: "text" },
@@ -179,6 +180,7 @@ export async function buildInvoiceListWorkbook(
       Number(inv.total_price_before) || 0,
       Number(inv.ppn) || 0,
       Number(inv.pph_23) || 0,
+      Number(inv.down_payment) || 0,
       Number(inv.total_price_after) || 0,
       (inv.invoice_work_details || []).length,
       inv.remarks || "",
@@ -246,6 +248,8 @@ export async function buildInvoiceListWorkbook(
             return total + (Number(inv.ppn) || 0);
           case "PPh 23 (IDR)":
             return total + (Number(inv.pph_23) || 0);
+          case "Down Payment (IDR)":
+            return total + (Number(inv.down_payment) || 0);
           case "Grand Total After Tax (IDR)":
             return total + (Number(inv.total_price_after) || 0);
           default:

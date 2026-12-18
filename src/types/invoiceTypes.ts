@@ -61,6 +61,8 @@ export interface Invoice {
   ppn?: number;
   ppn_applicable?: boolean;
   pph_23?: number;
+  // Down payment already received; deducted in total_price_after.
+  down_payment?: number;
   total_price_after?: number;
   bastp?: {
     id: number;

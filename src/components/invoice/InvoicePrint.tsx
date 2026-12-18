@@ -594,6 +594,29 @@ const InvoicePrint = forwardRef<HTMLDivElement, InvoicePrintProps>(
                           {formatCurrency(invoice.total_price_before || 0)}
                         </td>
                       </tr>
+                      {Number(invoice.down_payment) > 0 && (
+                        <>
+                          <tr>
+                            <td className="border border-gray-300 px-2 py-1.5 text-right">
+                              Down Payment (DP):
+                            </td>
+                            <td className="border border-gray-300 px-2 py-1.5 text-right font-medium">
+                              - {formatCurrency(Number(invoice.down_payment))}
+                            </td>
+                          </tr>
+                          <tr className="bg-blue-50">
+                            <td className="border border-gray-300 px-2 py-1.5 text-right font-semibold">
+                              Subtotal After DP (Before Tax):
+                            </td>
+                            <td className="border border-gray-300 px-2 py-1.5 text-right font-bold">
+                              {formatCurrency(
+                                (invoice.total_price_before || 0) -
+                                  Number(invoice.down_payment),
+                              )}
+                            </td>
+                          </tr>
+                        </>
+                      )}
                       <tr>
                         <td className="border border-gray-300 px-2 py-1.5 text-right">
                           {invoice.ppn_applicable === false

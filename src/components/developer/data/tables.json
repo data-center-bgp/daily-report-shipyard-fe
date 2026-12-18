@@ -141,7 +141,8 @@
     "ppn",
     "pph_23",
     "total_price_after",
-    "ppn_applicable"
+    "ppn_applicable",
+    "down_payment"
    ]
   },
   {

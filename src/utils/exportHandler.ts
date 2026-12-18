@@ -41,6 +41,7 @@ interface SupabaseInvoice {
   total_price_before?: number | null;
   ppn?: number | null;
   pph_23?: number | null;
+  down_payment?: number | null;
   total_price_after?: number | null;
 }
 
@@ -270,7 +271,7 @@ const SELECT_VESSEL = (includePpicPrice: boolean, includeFinancial: boolean) => 
             payment_status,
             payment_date,
             remarks
-            ${includeFinancial ? ", total_price_before, ppn, pph_23, total_price_after" : ""}
+            ${includeFinancial ? ", total_price_before, ppn, pph_23, down_payment, total_price_after" : ""}
           )
         )
       ),
@@ -404,6 +405,7 @@ function buildRows(
       out.invoice_subtotal_before_tax = invoice?.total_price_before ?? null;
       out.invoice_ppn = invoice?.ppn ?? null;
       out.invoice_pph_23 = invoice?.pph_23 ?? null;
+      out.invoice_down_payment = invoice?.down_payment ?? null;
       out.invoice_total_after_tax = invoice?.total_price_after ?? null;
     }
     return out;

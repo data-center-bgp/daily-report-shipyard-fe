@@ -188,6 +188,8 @@ export default function ManageInvoice() {
     payment_date: "",
     remarks: "",
     ppn_applicable: true,
+    // Down payment as typed (digits only); "" means none.
+    down_payment: "",
   });
 
   const [workDetailPrices, setWorkDetailPrices] = useState<WorkDetailPrice[]>(
@@ -453,6 +455,8 @@ export default function ManageInvoice() {
         payment_date: data.payment_date || "",
         remarks: data.remarks || "",
         ppn_applicable: data.ppn_applicable ?? true,
+        down_payment:
+          Number(data.down_payment) > 0 ? String(Number(data.down_payment)) : "",
       });
 
       // Populate work detail prices
@@ -853,9 +857,25 @@ export default function ManageInvoice() {
     return Math.round(calculateTotalPriceBefore() * 0.02); // 2% PPh 23
   };
 
+  // The DP is deducted after tax is worked out: PPN and PPh 23 stay on the
+  // full subtotal, as on Finance's invoices.
+  const calculateDownPayment = () => Number(formData.down_payment) || 0;
+
+  const calculateSubtotalAfterDownPayment = () =>
+    calculateTotalPriceBefore() - calculateDownPayment();
+
   const calculateTotalPriceAfter = () => {
-    return calculateTotalPriceBefore() + calculatePPN() - calculatePPH23();
+    return (
+      calculateSubtotalAfterDownPayment() + calculatePPN() - calculatePPH23()
+    );
   };
+
+  // Down payments are for New Building invoices only. An invoice that already
+  // carries one keeps the field, so it can still be corrected or cleared.
+  const isNewBuildingInvoice = (bastp?.bastp_work_details || []).some((bwd) =>
+    isScopeTotalWorkType(bwd.work_details?.work_order?.work_type),
+  );
+  const showDownPayment = isNewBuildingInvoice || calculateDownPayment() > 0;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -905,7 +925,15 @@ export default function ManageInvoice() {
     const total_price_before = calculateTotalPriceBefore();
     const ppn = calculatePPN();
     const pph_23 = calculatePPH23();
+    const down_payment = calculateDownPayment();
     const total_price_after = calculateTotalPriceAfter();
+
+    if (down_payment > 0 && total_price_after < 0) {
+      setError(
+        "The down payment is more than the invoice amount after tax. Check the down payment.",
+      );
+      return;
+    }
 
     try {
       setSaving(true);
@@ -955,6 +983,7 @@ export default function ManageInvoice() {
             ppn: ppn,
             ppn_applicable: formData.ppn_applicable,
             pph_23: pph_23,
+            down_payment: down_payment,
             total_price_after: total_price_after,
             updated_at: new Date().toISOString(),
           })
@@ -1066,6 +1095,7 @@ export default function ManageInvoice() {
             ppn: ppn,
             ppn_applicable: formData.ppn_applicable,
             pph_23: pph_23,
+            down_payment: down_payment,
             total_price_after: total_price_after,
           })
           .select()
@@ -2147,6 +2177,62 @@ export default function ManageInvoice() {
               </div>
             </div>
 
+            {/* Down payment (New Building) */}
+            {showDownPayment && (
+              <div className="bg-white/50 rounded-lg p-4 space-y-3">
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <label
+                      htmlFor="down-payment"
+                      className="text-sm font-medium text-gray-700"
+                    >
+                      Down Payment (DP)
+                    </label>
+                    <p className="text-xs text-gray-600">
+                      Already received. It is deducted after tax is worked out,
+                      so PPN and PPh 23 stay on the full subtotal.
+                    </p>
+                  </div>
+                  <input
+                    id="down-payment"
+                    type="text"
+                    inputMode="numeric"
+                    value={formData.down_payment}
+                    onChange={(e) =>
+                      setFormData({
+                        ...formData,
+                        down_payment: e.target.value
+                          .replace(/\D/g, "")
+                          .replace(/^0+(?=\d)/, ""),
+                      })
+                    }
+                    onFocus={(e) => e.target.select()}
+                    disabled={pricingLocked}
+                    placeholder="0"
+                    className="min-h-11 w-full sm:w-56 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent text-right font-bold disabled:bg-gray-100 disabled:cursor-not-allowed"
+                  />
+                </div>
+                {calculateDownPayment() > 0 && (
+                  <>
+                    <div className="flex justify-between items-center text-sm">
+                      <span className="text-gray-700">Down Payment (DP)</span>
+                      <span className="font-medium text-red-900">
+                        - {formatCurrency(calculateDownPayment())}
+                      </span>
+                    </div>
+                    <div className="flex justify-between items-center text-sm font-semibold">
+                      <span className="text-gray-900">
+                        Subtotal After DP (Before Tax)
+                      </span>
+                      <span className="text-blue-900">
+                        {formatCurrency(calculateSubtotalAfterDownPayment())}
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
             {/* Tax Breakdown */}
             <div className="bg-white/50 rounded-lg p-4 space-y-2">
               <label className="flex items-center gap-2 pb-1">
@@ -2168,7 +2254,8 @@ export default function ManageInvoice() {
               </label>
               <div className="flex justify-between items-center text-sm">
                 <span className="text-gray-700">
-                  PPN (11% of Subtotal)
+                  PPN (11% of Subtotal
+                  {calculateDownPayment() > 0 ? ", before DP" : ""})
                   {!formData.ppn_applicable && " — Not Applied"}
                 </span>
                 <span className="font-medium text-green-900">
@@ -2176,7 +2263,10 @@ export default function ManageInvoice() {
                 </span>
               </div>
               <div className="flex justify-between items-center text-sm">
-                <span className="text-gray-700">PPh 23 (2% of Subtotal)</span>
+                <span className="text-gray-700">
+                  PPh 23 (2% of Subtotal
+                  {calculateDownPayment() > 0 ? ", before DP" : ""})
+                </span>
                 <span className="font-medium text-red-900">
                   - {formatCurrency(calculatePPH23())}
                 </span>
@@ -2190,7 +2280,9 @@ export default function ManageInvoice() {
                   Grand Total (After Tax)
                 </h3>
                 <p className="text-xs text-gray-600 mt-1">
-                  Subtotal + PPN - PPh 23
+                  {calculateDownPayment() > 0
+                    ? "Subtotal - DP + PPN - PPh 23"
+                    : "Subtotal + PPN - PPh 23"}
                 </p>
               </div>
               <div className="text-right">
