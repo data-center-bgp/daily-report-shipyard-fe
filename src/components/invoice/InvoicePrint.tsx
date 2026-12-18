@@ -14,6 +14,7 @@ import {
   formatScopeTotalQuantity,
   scopeTotalsByScopeId,
 } from "../../utils/scopeTotals";
+import { linkedBastpWorkOrders } from "../../utils/bastpWorkOrders";
 import { CheckCircle2 } from "lucide-react";
 
 interface InvoicePrintProps {
@@ -274,6 +275,14 @@ const InvoicePrint = forwardRef<HTMLDivElement, InvoicePrintProps>(
                               {invoice.bastp?.vessel?.name || "-"}
                             </span>
                           </div>
+                          {linkedBastpWorkOrders(invoice.bastp).map((wo) => (
+                            <div key={wo.id} className="flex justify-end gap-2">
+                              <span className="text-gray-600">Work Order:</span>
+                              <span className="font-medium">
+                                {wo.shipyard_wo_number || "-"}
+                              </span>
+                            </div>
+                          ))}
                         </div>
                       </td>
                     </tr>

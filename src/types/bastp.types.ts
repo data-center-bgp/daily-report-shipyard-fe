@@ -116,6 +116,24 @@ export interface BASTPWithDetails extends BASTP {
       };
     }
   >;
+  // Only BASTPs made without work details have rows here.
+  bastp_work_orders?: Array<{
+    id: number;
+    deleted_at: string | null;
+    work_order?: {
+      id: number;
+      shipyard_wo_number: string;
+      shipyard_wo_date?: string;
+      customer_wo_number: string;
+      customer_wo_date?: string;
+      work_location?: string;
+      work_type?: string;
+      kapro?: {
+        id: number;
+        kapro_name: string;
+      } | null;
+    } | null;
+  }>;
   vessel?: {
     id: number;
     name: string;

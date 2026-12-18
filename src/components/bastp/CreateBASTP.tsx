@@ -304,6 +304,14 @@ export default function CreateBASTP() {
             remarks,
             deleted_at
           ),
+          bastp_work_orders (
+            id,
+            deleted_at,
+            work_order:work_order_id (
+              id,
+              shipyard_wo_number
+            )
+          ),
           general_services (
             id,
             service_type_id,
@@ -348,6 +356,17 @@ export default function CreateBASTP() {
       const workDetailsFromBastp =
         data.bastp_work_details?.map((bwd: any) => bwd.work_details) || [];
       setSelectedWorkDetails(workDetailsFromBastp);
+
+      // A BASTP made without work details remembers its work order directly.
+      // One with work details gets its work orders from them, so the picker
+      // stays empty (and disabled) there.
+      const linkedWorkOrder = (data.bastp_work_orders || []).find(
+        (link: { deleted_at: string | null }) => !link.deleted_at,
+      )?.work_order;
+      if (workDetailsFromBastp.length === 0 && linkedWorkOrder) {
+        setSelectedWorkOrderId(linkedWorkOrder.id);
+        setWorkOrderSearchTerm(linkedWorkOrder.shipyard_wo_number || "");
+      }
       setInitialWorkDetailIds(
         new Set(workDetailsFromBastp.map((wd: { id: number }) => wd.id)),
       );
@@ -1171,6 +1190,13 @@ export default function CreateBASTP() {
         ...new Set(selectedWorkDetails.map((wd) => wd.id)),
       ];
 
+      // Only a BASTP with no work details stores its work order; every other
+      // BASTP reads its work orders from its work details.
+      const workOrderLinkId =
+        uniqueWorkDetailIds.length === 0 && selectedWorkOrderId
+          ? selectedWorkOrderId
+          : null;
+
       if (isEditMode && bastpId) {
         // ========== UPDATE MODE ==========
         // If the work-detail composition changed, the BASTP needs to go
@@ -1288,6 +1314,24 @@ export default function CreateBASTP() {
           if (scopeInsertError) throw scopeInsertError;
         }
 
+        // The work order link is replaced the same way.
+        const { error: linkDeleteError } = await supabase
+          .from("bastp_work_orders")
+          .delete()
+          .eq("bastp_id", bastpId);
+        if (linkDeleteError) throw linkDeleteError;
+
+        if (workOrderLinkId) {
+          const { error: linkInsertError } = await supabase
+            .from("bastp_work_orders")
+            .insert({
+              bastp_id: parseInt(bastpId),
+              work_order_id: workOrderLinkId,
+              user_id: userProfile.id,
+            });
+          if (linkInsertError) throw linkInsertError;
+        }
+
         // Log the activity for update
         await ActivityLogService.logActivity({
           action: "update",
@@ -1377,6 +1421,19 @@ export default function CreateBASTP() {
                 })),
               );
             if (scopeInsertError) throw scopeInsertError;
+          }
+
+          // Last on purpose: a row here would stop the rollback below from
+          // deleting the BASTP if a later insert failed.
+          if (workOrderLinkId) {
+            const { error: workOrderLinkError } = await supabase
+              .from("bastp_work_orders")
+              .insert({
+                bastp_id: bastpData.id,
+                work_order_id: workOrderLinkId,
+                user_id: userProfile.id,
+              });
+            if (workOrderLinkError) throw workOrderLinkError;
           }
         } catch (linkError) {
           await supabase.from("bastp").delete().eq("id", bastpData.id);
@@ -1721,7 +1778,8 @@ export default function CreateBASTP() {
                 )}
               <p className="text-xs text-gray-500 mt-1">
                 Optional — picking a work order auto-selects its vessel and
-                project, and narrows the work details below
+                project, and narrows the work details below. With no work
+                details selected, the BASTP is saved for this work order.
               </p>
             </div>
 

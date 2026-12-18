@@ -81,6 +81,17 @@ export interface Invoice {
     };
     general_services?: GeneralService[];
     bastp_scope_totals?: BastpScopeTotal[];
+    // Only BASTPs made without work details have rows here.
+    bastp_work_orders?: Array<{
+      id: number;
+      deleted_at?: string | null;
+      work_order?: {
+        id: number;
+        shipyard_wo_number?: string | null;
+        customer_wo_number?: string | null;
+        work_type?: string | null;
+      } | null;
+    }>;
   };
   profiles?: {
     id: number;

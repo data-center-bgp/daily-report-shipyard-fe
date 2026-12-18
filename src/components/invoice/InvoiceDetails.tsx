@@ -9,6 +9,7 @@ import {
   formatScopeTotalQuantity,
   scopeTotalsByScopeId,
 } from "../../utils/scopeTotals";
+import { linkedBastpWorkOrders } from "../../utils/bastpWorkOrders";
 import { useAuth } from "../../hooks/useAuth";
 import { ActivityLogService } from "../../services/activityLogService";
 import {
@@ -130,6 +131,16 @@ export default function InvoiceDetails() {
               name,
               type,
               company
+            ),
+bastp_work_orders (
+              id,
+              deleted_at,
+              work_order:work_order_id (
+                id,
+                shipyard_wo_number,
+                customer_wo_number,
+                work_type
+              )
             ),
             bastp_scope_totals (
               id,
@@ -804,6 +815,22 @@ export default function InvoiceDetails() {
                   {invoice.bastp?.vessel?.company}
                 </p>
               </div>
+              {linkedBastpWorkOrders(invoice.bastp).length > 0 && (
+                <div className="col-span-2">
+                  <p className="text-sm text-gray-600">Work Order</p>
+                  {linkedBastpWorkOrders(invoice.bastp).map((wo) => (
+                    <p key={wo.id} className="font-medium text-gray-900">
+                      {wo.shipyard_wo_number}
+                      {wo.customer_wo_number && (
+                        <span className="font-normal text-gray-600">
+                          {" "}
+                          · Customer WO: {wo.customer_wo_number}
+                        </span>
+                      )}
+                    </p>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
 

@@ -1,5 +1,6 @@
 import type { BASTPWithDetails } from "../types/bastp.types";
 import { scopeTotalsByScopeId } from "./scopeTotals";
+import { bastpWorkOrders } from "./bastpWorkOrders";
 
 // Shared by the printed BASTP (BASTPPrint) and its Excel export, so both
 // documents always show the same items in the same order.
@@ -51,9 +52,11 @@ export function getBastpDocument(bastp: BASTPWithDetails) {
 
   // A BASTP can technically span multiple work orders, but in practice
   // shares one — use whichever the first item points to, same convention
-  // WorkOrderPrint uses for its own single-work-order fields.
-  const firstWorkOrder = activeItems.find((item) => item.work_order)
-    ?.work_order;
+  // WorkOrderPrint uses for its own single-work-order fields. A BASTP with no
+  // work details falls back to the work order it was made for.
+  const firstWorkOrder =
+    activeItems.find((item) => item.work_order)?.work_order ??
+    bastpWorkOrders(bastp)[0];
 
   const hasDockingDates = !!(
     bastp.tanggal_sandar ||

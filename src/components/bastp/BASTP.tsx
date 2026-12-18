@@ -7,6 +7,10 @@ import type { BASTPWithDetails, BASTPStatus } from "../../types/bastp.types";
 import { useAuth } from "../../hooks/useAuth";
 import { isGeneralServicesOnly } from "../../utils/generalServices";
 import {
+  bastpWorkOrders,
+  BASTP_WORK_ORDERS_SELECT,
+} from "../../utils/bastpWorkOrders";
+import {
   WORK_TYPE_GROUP_STYLE,
   workTypeGroupsOf,
   type WorkTypeGroup,
@@ -134,6 +138,7 @@ export default function BASTP() {
         )
       )
     ),
+    ${BASTP_WORK_ORDERS_SELECT},
     general_services (
       start_date,
       close_date,
@@ -371,18 +376,15 @@ export default function BASTP() {
     );
   };
 
-  // The kinds of work behind each BASTP, from the work orders of its work
-  // details. Nothing is stored: old BASTPs fall into a category the same way.
+  // The kinds of work behind each BASTP, from its work orders (those of its
+  // work details, or the one a BASTP without work details was made for).
+  // Nothing is stored: old BASTPs fall into a category the same way.
   const categoriesById = useMemo(() => {
     const map = new Map<number, WorkTypeGroup[]>();
     bastps.forEach((b) => {
       map.set(
         b.id,
-        workTypeGroupsOf(
-          (b.bastp_work_details ?? []).map(
-            (bwd) => bwd.work_details?.work_order?.work_type,
-          ),
-        ),
+        workTypeGroupsOf(bastpWorkOrders(b).map((wo) => wo.work_type)),
       );
     });
     return map;
@@ -708,6 +710,16 @@ export default function BASTP() {
                       <span className="px-2 py-1 bg-blue-100 text-blue-800 text-xs font-medium rounded">
                         {bastp.total_work_details} items
                       </span>
+                      {(bastp.bastp_work_orders ?? [])
+                        .filter((link) => !link.deleted_at && link.work_order)
+                        .map((link) => (
+                          <div
+                            key={link.id}
+                            className="text-xs text-gray-500 mt-1"
+                          >
+                            WO: {link.work_order?.shipyard_wo_number}
+                          </div>
+                        ))}
                       {bastp.general_services &&
                         bastp.general_services.length > 0 && (
                           <div className="text-xs text-gray-500 mt-1">

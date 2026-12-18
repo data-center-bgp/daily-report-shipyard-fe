@@ -3,6 +3,7 @@ import { useReactToPrint } from "react-to-print";
 import { supabase } from "../../lib/supabase";
 import type { BASTPWithDetails } from "../../types/bastp.types";
 import BASTPPrint from "./BASTPPrint";
+import { BASTP_WORK_ORDERS_SELECT } from "../../utils/bastpWorkOrders";
 import {
   Printer,
   X,
@@ -146,6 +147,7 @@ export default function BastpPrintButton({
       remarks,
       deleted_at
     ),
+    ${BASTP_WORK_ORDERS_SELECT},
     general_services (
       id,
       service_type_id,

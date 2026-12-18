@@ -13,6 +13,7 @@ import {
 } from "./materialCalculations";
 import { downloadXlsx, loadImage } from "./excelShared";
 import { scopeTotalsByScopeId } from "./scopeTotals";
+import { linkedBastpWorkOrders } from "./bastpWorkOrders";
 
 // Same content and order as the printed invoice (InvoicePrint), laid out as
 // one editable sheet. Amounts and quantities sit in their own numeric cells
@@ -212,17 +213,32 @@ export async function buildInvoiceWorkbook(
     ["UP", "ACCOUNTING"],
     ["Invoice Date", formatLongDate(invoice.invoice_date || invoice.created_at)],
   ];
-  info.forEach(([label, value], i) => {
+  // Right-hand column of the header: the vessel, then the work order a BASTP
+  // without work details was made for (invoices with work-detail lines show
+  // the work order beside each line instead).
+  const rightInfo: [string, string][] = [
+    ["Vessel Name", invoice.bastp?.vessel?.name || "-"],
+    ...linkedBastpWorkOrders(invoice.bastp).map(
+      (wo): [string, string] => ["Work Order", wo.shipyard_wo_number || "-"],
+    ),
+  ];
+  for (let i = 0; i < Math.max(info.length, rightInfo.length); i++) {
     const row = ws.addRow([]);
     ws.mergeCells(row.number, 1, row.number, 4);
-    row.getCell(1).value = labelled(label, value);
-    row.getCell(1).alignment = { wrapText: true, vertical: "top" };
-    if (i === 0) {
-      ws.mergeCells(row.number, 5, row.number, LAST_COL);
-      row.getCell(5).value = labelled("Vessel Name", invoice.bastp?.vessel?.name || "-");
-      row.getCell(5).alignment = { horizontal: "right", vertical: "top", wrapText: true };
+    if (info[i]) {
+      row.getCell(1).value = labelled(info[i][0], info[i][1]);
+      row.getCell(1).alignment = { wrapText: true, vertical: "top" };
     }
-  });
+    if (rightInfo[i]) {
+      ws.mergeCells(row.number, 5, row.number, LAST_COL);
+      row.getCell(5).value = labelled(rightInfo[i][0], rightInfo[i][1]);
+      row.getCell(5).alignment = {
+        horizontal: "right",
+        vertical: "top",
+        wrapText: true,
+      };
+    }
+  }
   blank();
 
   // ── Scope totals (New Building scopes billed as one total) ────────────

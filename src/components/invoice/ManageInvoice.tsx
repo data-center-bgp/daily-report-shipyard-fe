@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../../lib/supabase";
+import { linkedBastpWorkOrders } from "../../utils/bastpWorkOrders";
 import { useAuth } from "../../hooks/useAuth";
 import type { BASTPWithDetails } from "../../types/bastp.types";
 import type { Invoice, InvoiceReturnTarget } from "../../types/invoiceTypes";
@@ -354,6 +355,16 @@ export default function ManageInvoice() {
                 )
               )
             ),
+            bastp_work_orders (
+              id,
+              deleted_at,
+              work_order:work_order_id (
+                id,
+                shipyard_wo_number,
+                customer_wo_number,
+                work_type
+              )
+            ),
             bastp_scope_totals (
               id,
               work_scope_id,
@@ -579,6 +590,16 @@ export default function ManageInvoice() {
                 category
               )
             )
+          )
+        ),
+        bastp_work_orders (
+          id,
+          deleted_at,
+          work_order:work_order_id (
+            id,
+            shipyard_wo_number,
+            customer_wo_number,
+            work_type
           )
         ),
         bastp_scope_totals (
@@ -1460,6 +1481,16 @@ export default function ManageInvoice() {
             <p className="font-medium text-blue-900">{bastp?.vessel?.name}</p>
             <p className="text-xs text-blue-700">{bastp?.vessel?.company}</p>
           </div>
+          {linkedBastpWorkOrders(bastp).length > 0 && (
+            <div>
+              <p className="text-sm text-blue-600">Work Order</p>
+              {linkedBastpWorkOrders(bastp).map((wo) => (
+                <p key={wo.id} className="font-medium text-blue-900">
+                  {wo.shipyard_wo_number}
+                </p>
+              ))}
+            </div>
+          )}
           <div>
             <p className="text-sm text-blue-600">Work Details</p>
             <p className="font-medium text-blue-900">

@@ -194,6 +194,23 @@ export default function BASTPDetails() {
       remarks,
       deleted_at
     ),
+    bastp_work_orders (
+      id,
+      deleted_at,
+      work_order:work_order_id (
+        id,
+        shipyard_wo_number,
+        shipyard_wo_date,
+        customer_wo_number,
+        customer_wo_date,
+        work_type,
+        work_location,
+        kapro:kapro_id (
+          id,
+          kapro_name
+        )
+      )
+    ),
     general_services (
       id,
       service_type_id,
@@ -402,6 +419,11 @@ export default function BASTPDetails() {
   };
 
   const uniqueWorkOrders = bastp ? getUniqueWorkOrders() : [];
+
+  // The work order a BASTP without work details was made for.
+  const linkedWorkOrders = (bastp?.bastp_work_orders ?? [])
+    .filter((link) => !link.deleted_at && link.work_order)
+    .map((link) => link.work_order!);
 
   // Work scopes of this BASTP billed as one quantity (New Building).
   const scopeTotalByScope = scopeTotalsByScopeId(bastp?.bastp_scope_totals);
@@ -780,6 +802,65 @@ export default function BASTPDetails() {
         <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm text-blue-900">
           This BASTP has no work details — it records general services only,
           so there is nothing to verify or submit materials for.
+        </div>
+      )}
+
+      {(bastp.bastp_work_details?.length ?? 0) === 0 && (
+        <div className="bg-white rounded-lg shadow">
+          <div className="p-6 border-b border-gray-200">
+            <h2 className="text-xl font-semibold text-gray-900 flex items-center gap-2">
+              <FileText className="w-5 h-5" /> Work Order ({linkedWorkOrders.length})
+            </h2>
+          </div>
+          <div className="p-6 space-y-4">
+            {linkedWorkOrders.length === 0 ? (
+              <p className="text-sm text-gray-600">
+                No work order is linked to this BASTP.
+                {canEditBastp && " Edit the BASTP to choose the one it was made for."}
+              </p>
+            ) : (
+              linkedWorkOrders.map((wo) => (
+                <div key={wo.id} className="border border-gray-200 rounded-lg p-4">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <h3 className="text-lg font-bold text-gray-900">
+                      {wo.shipyard_wo_number}
+                    </h3>
+                    {wo.work_type && (
+                      <span className="bg-indigo-100 text-indigo-800 text-xs font-medium px-2 py-1 rounded">
+                        {wo.work_type}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 text-sm text-gray-900">
+                    {wo.customer_wo_number && (
+                      <div>
+                        <div className="text-xs font-medium text-gray-500 mb-1">Customer WO</div>
+                        {wo.customer_wo_number}
+                      </div>
+                    )}
+                    {wo.shipyard_wo_date && (
+                      <div>
+                        <div className="text-xs font-medium text-gray-500 mb-1">Shipyard WO Date</div>
+                        <span className="flex items-center gap-2">
+                          <Calendar className="w-4 h-4" />
+                          {formatDate(wo.shipyard_wo_date)}
+                        </span>
+                      </div>
+                    )}
+                    {wo.work_location && (
+                      <div>
+                        <div className="text-xs font-medium text-gray-500 mb-1">Work Location</div>
+                        <span className="flex items-center gap-2">
+                          <MapPin className="w-4 h-4" />
+                          {wo.work_location}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
         </div>
       )}
 
