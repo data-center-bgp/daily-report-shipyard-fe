@@ -7,6 +7,7 @@ import {
   Calculator,
   CheckCircle2,
   Lock,
+  Plus,
   Printer,
   RefreshCw,
   Save,
@@ -19,6 +20,7 @@ import { ActivityLogService } from "../../services/activityLogService";
 import { PageSkeleton } from "../common/Skeleton";
 import QuotationPrint from "./QuotationPrint";
 import QuotationPriceHelper from "./QuotationPriceHelper";
+import QuotationAddServiceDialog, { type NewServiceLine } from "./QuotationAddServiceDialog";
 import { iconButton } from "../common/ledgerUi";
 import DeleteQuotationDialog from "./DeleteQuotationDialog";
 import {
@@ -29,6 +31,7 @@ import {
   secondaryButton,
 } from "./quotationStatus";
 import type {
+  GeneralServiceType,
   PriceHelperState,
   QuotationHeaderFields,
   QuotationLine,
@@ -79,6 +82,7 @@ const headerFrom = (q: QuotationRow): QuotationHeaderFields => {
 };
 
 interface LineEdit {
+  description: string;
   quantity: string;
   uom: string;
   unit_price: string;
@@ -143,6 +147,9 @@ export default function QuotationEditor() {
   const [message, setMessage] = useState<string | null>(null);
   const [showPrint, setShowPrint] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
+  const [serviceTypes, setServiceTypes] = useState<GeneralServiceType[]>([]);
+  const [showAddService, setShowAddService] = useState(false);
+  const [addingService, setAddingService] = useState(false);
 
   const isEditor = profile?.role === "PPIC" || profile?.role === "MASTER";
   const editable = isEditor && quotation?.status === "DRAFT";
@@ -168,8 +175,9 @@ export default function QuotationEditor() {
       const { data: l, error: lError } = await supabase
         .from("quotation_lines")
         .select(
-          `id, quotation_id, work_details_id, description, quantity, uom, unit_price, total_price, remarks, sort_order,
-          work_detail:work_details_id ( id, description, quantity, uom, cancelled_at, deleted_at )`,
+          `id, quotation_id, work_details_id, service_type_id, description, quantity, uom, unit_price, total_price, remarks, sort_order,
+          work_detail:work_details_id ( id, description, quantity, uom, cancelled_at, deleted_at ),
+          service_type:service_type_id ( id, service_name )`,
         )
         .eq("quotation_id", id)
         .is("deleted_at", null)
@@ -195,6 +203,14 @@ export default function QuotationEditor() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    supabase
+      .from("general_service_types")
+      .select("id, service_name, uom")
+      .order("display_order", { ascending: true })
+      .then(({ data }) => setServiceTypes((data ?? []) as GeneralServiceType[]));
+  }, []);
 
   useEffect(() => {
     const state = location.state as { message?: string } | null;
@@ -235,11 +251,15 @@ export default function QuotationEditor() {
     () =>
       lines.map((line) => {
         const edit = edits[line.id];
+        const description =
+          edit && line.service_type_id !== null && edit.description.trim() !== ""
+            ? edit.description.trim()
+            : line.description;
         const quantity = edit ? toQuantity(edit.quantity) : line.quantity;
         const uom = edit ? toUom(edit.uom) : line.uom;
         const unit_price = edit ? toPrice(edit.unit_price) : line.unit_price;
         const remarks = edit ? edit.remarks : (line.remarks ?? "");
-        return { ...line, quantity, uom, unit_price, remarks: remarks === "" ? null : remarks };
+        return { ...line, description, quantity, uom, unit_price, remarks: remarks === "" ? null : remarks };
       }),
     [lines, edits],
   );
@@ -261,6 +281,7 @@ export default function QuotationEditor() {
   const setLineEdit = (line: QuotationLine, patch: Partial<LineEdit>) =>
     setEdits((prev) => {
       const current = prev[line.id] ?? {
+        description: line.description,
         quantity: quantityText(line.quantity),
         uom: line.uom ?? "",
         unit_price: priceText(line.unit_price),
@@ -289,6 +310,14 @@ export default function QuotationEditor() {
         const position = lines.findIndex((l) => l.id === Number(badLine[0])) + 1;
         throw new Error(`Line ${position}: volume and price must be numbers of 0 or more.`);
       }
+      const blankService = Object.entries(edits).find(
+        ([lineId, edit]) =>
+          edit.description.trim() === "" && lines.find((l) => l.id === Number(lineId))?.service_type_id != null,
+      );
+      if (blankService) {
+        const position = lines.findIndex((l) => l.id === Number(blankService[0])) + 1;
+        throw new Error(`Line ${position}: write what is being quoted.`);
+      }
       if (headerDirty) {
         const payload: Record<string, string | null> = {};
         HEADER_KEYS.forEach((key) => {
@@ -310,6 +339,11 @@ export default function QuotationEditor() {
             supabase
               .from("quotation_lines")
               .update({
+                // Only a general service line's wording is PPIC's to change; a
+                // work detail line keeps what the work detail said.
+                ...(lines.find((l) => l.id === Number(lineId))?.service_type_id != null
+                  ? { description: edit.description.trim() }
+                  : {}),
                 quantity: toQuantity(edit.quantity),
                 uom: toUom(edit.uom),
                 unit_price: toPrice(edit.unit_price),
@@ -391,6 +425,8 @@ export default function QuotationEditor() {
         recordId: quotation.id,
         description: `Started revision ${quotation.revision_no + 1} of quotation ${quotation.quotation_number ?? `#${quotation.id}`}`,
       });
+      // The page stays mounted on the new revision, so release the buttons here.
+      setBusy(null);
       navigate(`/quotations/${data as number}`, {
         state: { message: "New revision created as a draft. Work details cancelled since were left out." },
       });
@@ -447,6 +483,39 @@ export default function QuotationEditor() {
     }
   };
 
+  const addService = async (line: NewServiceLine) => {
+    if (!quotation || !profile) return;
+    setAddingService(true);
+    setError(null);
+    try {
+      const { error: insertError } = await supabase.from("quotation_lines").insert({
+        quotation_id: quotation.id,
+        work_details_id: null,
+        service_type_id: line.service_type_id,
+        description: line.description,
+        quantity: line.quantity,
+        uom: line.uom,
+        sort_order: lines.reduce((max, l) => Math.max(max, l.sort_order), -1) + 1,
+        updated_by: profile.id,
+      });
+      if (insertError) throw insertError;
+      await ActivityLogService.logActivity({
+        action: "update",
+        tableName: "quotations",
+        recordId: quotation.id,
+        description: `Added general service "${line.description}" to quotation ${quotation.quotation_number ?? `#${quotation.id}`}`,
+      });
+      setShowAddService(false);
+      await load();
+      setMessage("General service added. Type its price on the line.");
+    } catch (err) {
+      console.error("Error adding the general service:", err);
+      setError(describeError(err));
+    } finally {
+      setAddingService(false);
+    }
+  };
+
   const removeLine = async (line: QuotationLine) => {
     if (!profile) return;
     setError(null);
@@ -496,6 +565,217 @@ export default function QuotationEditor() {
       ? quotationDeadline(workOrder.created_at)
       : null;
   const rev = revisionLabel(quotation.revision_no);
+  const workIndices = lines.map((l, i) => (l.service_type_id === null ? i : -1)).filter((i) => i >= 0);
+  const generalIndices = lines.map((l, i) => (l.service_type_id !== null ? i : -1)).filter((i) => i >= 0);
+
+  const renderTable = (
+    indices: number[],
+    opts: { caption: string; firstHeading: string; emptyText: string; totalLabel: string },
+  ) => (
+    <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+          <div className="relative overflow-x-auto">
+            <table className="table-stack min-w-full divide-y divide-slate-200">
+              <caption className="sr-only">{opts.caption}</caption>
+              <thead className="bg-slate-50">
+                <tr>
+                  {["No", opts.firstHeading, "Volume", "Unit", "Price per unit (Rp)", "Total (Rp)", "Remark"].map(
+                    (heading) => (
+                      <th
+                        key={heading}
+                        scope="col"
+                        className="px-3 py-3 text-left text-sm font-semibold text-slate-700"
+                      >
+                        {heading}
+                      </th>
+                    ),
+                  )}
+                  {editable && (
+                    <th scope="col" className="px-3 py-3 text-left text-sm font-semibold text-slate-700">
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 bg-white">
+                {indices.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-600">
+                      {opts.emptyText}
+                    </td>
+                  </tr>
+                )}
+                {indices.map((index) => {
+                  const line = lineValues[index];
+                  const original = lines[index];
+                  const cancelled =
+                    original.work_detail &&
+                    (original.work_detail.cancelled_at || original.work_detail.deleted_at);
+                  const changed =
+                    original.work_detail &&
+                    !cancelled &&
+                    original.work_detail.description !== original.description;
+                  // The volume and unit are PPIC's own estimate, so they may differ
+                  // from the work detail on purpose; show it quietly, not as a warning.
+                  const differsFromWorkDetail =
+                    original.work_detail &&
+                    !cancelled &&
+                    (Number(original.work_detail.quantity ?? 0) !== Number(line.quantity ?? 0) ||
+                      (original.work_detail.uom ?? "") !== (line.uom ?? ""));
+                  const edit = edits[original.id];
+                  return (
+                    <tr key={original.id} className={cancelled ? "bg-amber-50" : ""}>
+                      <td data-label="No" className="px-3 py-2 text-sm tabular-nums text-slate-700">
+                        {index + 1}
+                      </td>
+                      <td data-label={opts.firstHeading} className="px-3 py-2 text-sm text-slate-900 max-md:col-span-2">
+                        {original.service_type_id !== null && editable ? (
+                          <input
+                            aria-label={`Description for line ${index + 1}`}
+                            maxLength={300}
+                            className={`${fieldClass} min-w-0 md:min-w-[14rem]`}
+                            value={edit ? edit.description : original.description}
+                            onChange={(e) => setLineEdit(original, { description: e.target.value })}
+                          />
+                        ) : (
+                          original.description
+                        )}
+                        {original.service_type_id !== null && (
+                          <div className="mt-1 text-xs text-slate-600">
+                            {original.service_type?.service_name ?? "General service"}
+                          </div>
+                        )}
+                        {cancelled && (
+                          <div className="mt-1 inline-flex items-center gap-1 rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
+                            <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                            Cancelled after this was written
+                          </div>
+                        )}
+                        {changed && (
+                          <div className="mt-1 text-xs text-slate-600">
+                            The work detail was reworded since: now “{original.work_detail?.description}”
+                          </div>
+                        )}
+                      </td>
+                      <td data-label="Volume" className="px-3 py-2 text-sm text-slate-900">
+                        {editable ? (
+                          <>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min={0}
+                              step="any"
+                              aria-label={`Volume for line ${index + 1}`}
+                              className={`${fieldClass} min-w-0 text-right tabular-nums md:w-28 md:min-w-[6rem]`}
+                              value={edit ? edit.quantity : quantityText(original.quantity)}
+                              onChange={(e) => setLineEdit(original, { quantity: e.target.value })}
+                            />
+                            {differsFromWorkDetail && (
+                              <div className="mt-1 text-xs text-slate-600">
+                                Work detail: {formatQuantity(original.work_detail?.quantity)}{" "}
+                                {original.work_detail?.uom ?? ""}
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <span className="whitespace-nowrap tabular-nums">
+                            {formatQuantity(original.quantity)}
+                          </span>
+                        )}
+                      </td>
+                      <td data-label="Unit" className="px-3 py-2 text-sm text-slate-900">
+                        {editable ? (
+                          <input
+                            list="quotation-uoms"
+                            maxLength={20}
+                            aria-label={`Unit for line ${index + 1}`}
+                            className={`${fieldClass} min-w-0 md:w-24 md:min-w-[5rem]`}
+                            value={edit ? edit.uom : (original.uom ?? "")}
+                            onChange={(e) => setLineEdit(original, { uom: e.target.value })}
+                            placeholder="e.g. Hari"
+                          />
+                        ) : (
+                          (original.uom ?? "")
+                        )}
+                      </td>
+                      <td data-label="Price per unit (Rp)" className="px-3 py-2 max-md:col-span-2">
+                        {editable ? (
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min={0}
+                              step="any"
+                              aria-label={`Price per unit for line ${index + 1}`}
+                              className={`${fieldClass} min-w-0 flex-1 text-right tabular-nums md:w-40 md:min-w-[9rem] md:flex-none`}
+                              value={edit ? edit.unit_price : priceText(original.unit_price)}
+                              onChange={(e) => setLineEdit(original, { unit_price: e.target.value })}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setHelperLineId(original.id)}
+                              aria-label={`Open the price calculator for line ${index + 1}`}
+                              title="Price calculator (reference only)"
+                              className={`${iconButton} shrink-0 cursor-pointer border border-slate-300 bg-white`}
+                            >
+                              <Calculator className="h-5 w-5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-sm tabular-nums text-slate-900">
+                            {original.unit_price === null ? "TBI" : formatRupiah(original.unit_price)}
+                          </span>
+                        )}
+                      </td>
+                      <td
+                        data-label="Total (Rp)"
+                        className="whitespace-nowrap px-3 py-2 text-right text-sm tabular-nums text-slate-900"
+                      >
+                        {line.unit_price === null ? "-" : formatRupiah(lineTotal(line.quantity, line.unit_price))}
+                      </td>
+                      <td data-label="Remark" className="px-3 py-2">
+                        {editable ? (
+                          <input
+                            aria-label={`Remark for line ${index + 1}`}
+                            className={`${fieldClass} min-w-0 md:w-48 md:min-w-[10rem]`}
+                            value={edit ? edit.remarks : (original.remarks ?? "")}
+                            onChange={(e) => setLineEdit(original, { remarks: e.target.value })}
+                            placeholder="e.g. include blast & paint"
+                          />
+                        ) : (
+                          <span className="text-sm text-slate-700">{original.remarks ?? ""}</span>
+                        )}
+                      </td>
+                      {editable && (
+                        <td data-label="Actions" className="px-3 py-2">
+                          <button
+                            type="button"
+                            onClick={() => removeLine(original)}
+                            className={dangerButton}
+                            aria-label={`Remove line ${index + 1} from the quotation`}
+                          >
+                            Remove
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot className="bg-slate-50">
+                <tr>
+                  <th scope="row" colSpan={5} className="px-3 py-3 text-right text-sm font-semibold text-slate-800">
+                    {opts.totalLabel}
+                  </th>
+                  <td className="whitespace-nowrap px-3 py-3 text-right text-sm font-semibold tabular-nums text-slate-900">
+                    {formatRupiah(indices.reduce((sum, idx) => sum + lineTotal(lineValues[idx].quantity, lineValues[idx].unit_price), 0))}
+                  </td>
+                  <td colSpan={editable ? 2 : 1} />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+  );
 
   return (
     <div className={`${PAGE_SHELL} space-y-6`}>
@@ -699,195 +979,59 @@ export default function QuotationEditor() {
             <option key={unit} value={unit} />
           ))}
         </datalist>
-        <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-          <div className="relative overflow-x-auto">
-            <table className="table-stack min-w-full divide-y divide-slate-200">
-              <caption className="sr-only">Estimated price of each work detail</caption>
-              <thead className="bg-slate-50">
-                <tr>
-                  {["No", "Work detail", "Volume", "Unit", "Price per unit (Rp)", "Total (Rp)", "Remark"].map(
-                    (heading) => (
-                      <th
-                        key={heading}
-                        scope="col"
-                        className="px-3 py-3 text-left text-sm font-semibold text-slate-700"
-                      >
-                        {heading}
-                      </th>
-                    ),
-                  )}
-                  {editable && (
-                    <th scope="col" className="px-3 py-3 text-left text-sm font-semibold text-slate-700">
-                      <span className="sr-only">Actions</span>
-                    </th>
-                  )}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 bg-white">
-                {lines.length === 0 && (
-                  <tr>
-                    <td colSpan={8} className="px-4 py-10 text-center text-sm text-slate-600">
-                      This quotation has no lines. Use “Add new work details” to bring in the work
-                      order&apos;s work details.
-                    </td>
-                  </tr>
-                )}
-                {lineValues.map((line, index) => {
-                  const original = lines[index];
-                  const cancelled =
-                    original.work_detail &&
-                    (original.work_detail.cancelled_at || original.work_detail.deleted_at);
-                  const changed =
-                    original.work_detail &&
-                    !cancelled &&
-                    original.work_detail.description !== original.description;
-                  // The volume and unit are PPIC's own estimate, so they may differ
-                  // from the work detail on purpose; show it quietly, not as a warning.
-                  const differsFromWorkDetail =
-                    original.work_detail &&
-                    !cancelled &&
-                    (Number(original.work_detail.quantity ?? 0) !== Number(line.quantity ?? 0) ||
-                      (original.work_detail.uom ?? "") !== (line.uom ?? ""));
-                  const edit = edits[original.id];
-                  return (
-                    <tr key={original.id} className={cancelled ? "bg-amber-50" : ""}>
-                      <td data-label="No" className="px-3 py-2 text-sm tabular-nums text-slate-700">
-                        {index + 1}
-                      </td>
-                      <td data-label="Work detail" className="px-3 py-2 text-sm text-slate-900">
-                        {original.description}
-                        {cancelled && (
-                          <div className="mt-1 inline-flex items-center gap-1 rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
-                            <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                            Cancelled after this was written
-                          </div>
-                        )}
-                        {changed && (
-                          <div className="mt-1 text-xs text-slate-600">
-                            The work detail was reworded since: now “{original.work_detail?.description}”
-                          </div>
-                        )}
-                      </td>
-                      <td data-label="Volume" className="px-3 py-2 text-sm text-slate-900">
-                        {editable ? (
-                          <>
-                            <input
-                              type="number"
-                              inputMode="decimal"
-                              min={0}
-                              step="any"
-                              aria-label={`Volume for line ${index + 1}`}
-                              className={`${fieldClass} min-w-0 text-right tabular-nums md:w-28 md:min-w-[6rem]`}
-                              value={edit ? edit.quantity : quantityText(original.quantity)}
-                              onChange={(e) => setLineEdit(original, { quantity: e.target.value })}
-                            />
-                            {differsFromWorkDetail && (
-                              <div className="mt-1 text-xs text-slate-600">
-                                Work detail: {formatQuantity(original.work_detail?.quantity)}{" "}
-                                {original.work_detail?.uom ?? ""}
-                              </div>
-                            )}
-                          </>
-                        ) : (
-                          <span className="whitespace-nowrap tabular-nums">
-                            {formatQuantity(original.quantity)}
-                          </span>
-                        )}
-                      </td>
-                      <td data-label="Unit" className="px-3 py-2 text-sm text-slate-900">
-                        {editable ? (
-                          <input
-                            list="quotation-uoms"
-                            maxLength={20}
-                            aria-label={`Unit for line ${index + 1}`}
-                            className={`${fieldClass} min-w-0 md:w-24 md:min-w-[5rem]`}
-                            value={edit ? edit.uom : (original.uom ?? "")}
-                            onChange={(e) => setLineEdit(original, { uom: e.target.value })}
-                            placeholder="e.g. Hari"
-                          />
-                        ) : (
-                          (original.uom ?? "")
-                        )}
-                      </td>
-                      <td data-label="Price per unit (Rp)" className="px-3 py-2 max-md:col-span-2">
-                        {editable ? (
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="number"
-                              inputMode="decimal"
-                              min={0}
-                              step="any"
-                              aria-label={`Price per unit for line ${index + 1}`}
-                              className={`${fieldClass} min-w-0 flex-1 text-right tabular-nums md:w-40 md:min-w-[9rem] md:flex-none`}
-                              value={edit ? edit.unit_price : priceText(original.unit_price)}
-                              onChange={(e) => setLineEdit(original, { unit_price: e.target.value })}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => setHelperLineId(original.id)}
-                              aria-label={`Open the price calculator for line ${index + 1}`}
-                              title="Price calculator (reference only)"
-                              className={`${iconButton} shrink-0 cursor-pointer border border-slate-300 bg-white`}
-                            >
-                              <Calculator className="h-5 w-5" aria-hidden="true" />
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-sm tabular-nums text-slate-900">
-                            {original.unit_price === null ? "TBI" : formatRupiah(original.unit_price)}
-                          </span>
-                        )}
-                      </td>
-                      <td
-                        data-label="Total (Rp)"
-                        className="whitespace-nowrap px-3 py-2 text-right text-sm tabular-nums text-slate-900"
-                      >
-                        {line.unit_price === null ? "-" : formatRupiah(lineTotal(line.quantity, line.unit_price))}
-                      </td>
-                      <td data-label="Remark" className="px-3 py-2">
-                        {editable ? (
-                          <input
-                            aria-label={`Remark for line ${index + 1}`}
-                            className={`${fieldClass} min-w-0 md:w-48 md:min-w-[10rem]`}
-                            value={edit ? edit.remarks : (original.remarks ?? "")}
-                            onChange={(e) => setLineEdit(original, { remarks: e.target.value })}
-                            placeholder="e.g. include blast & paint"
-                          />
-                        ) : (
-                          <span className="text-sm text-slate-700">{original.remarks ?? ""}</span>
-                        )}
-                      </td>
-                      {editable && (
-                        <td data-label="Actions" className="px-3 py-2">
-                          <button
-                            type="button"
-                            onClick={() => removeLine(original)}
-                            className={dangerButton}
-                            aria-label={`Remove line ${index + 1} from the quotation`}
-                          >
-                            Remove
-                          </button>
-                        </td>
-                      )}
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot className="bg-slate-50">
-                <tr>
-                  <th scope="row" colSpan={5} className="px-3 py-3 text-right text-sm font-semibold text-slate-800">
-                    Total (excluding tax)
-                  </th>
-                  <td className="whitespace-nowrap px-3 py-3 text-right text-sm font-semibold tabular-nums text-slate-900">
-                    {formatRupiah(total)}
-                  </td>
-                  <td colSpan={editable ? 2 : 1} />
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        </div>
+        {renderTable(workIndices, {
+          caption: "Estimated price of each work detail",
+          firstHeading: "Work detail",
+          emptyText:
+            "This quotation has no work detail lines. Use “Add new work details” to bring in the work order's work details.",
+          totalLabel: generalIndices.length > 0 ? "Subtotal, work details" : "Total (excluding tax)",
+        })}
       </section>
+
+      {(generalIndices.length > 0 || editable) && (
+        <section aria-label="General services and prices" className="space-y-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900">General services</h2>
+              <p className="text-sm text-slate-600">
+                Docking and undocking, assistance, shore power, security and the like. They are priced
+                like the work above and add to the same total.
+              </p>
+            </div>
+            {editable && (
+              <button
+                type="button"
+                onClick={() => setShowAddService(true)}
+                disabled={busy !== null}
+                className={secondaryButton}
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" /> Add general service
+              </button>
+            )}
+          </div>
+          {renderTable(generalIndices, {
+            caption: "Estimated price of each general service",
+            firstHeading: "General service",
+            emptyText: "No general services yet. Use “Add general service” to quote one.",
+            totalLabel: "Subtotal, general services",
+          })}
+          {generalIndices.length > 0 && (
+            <p className="flex items-center justify-between gap-4 rounded-lg border border-slate-300 bg-slate-50 px-4 py-3 text-sm font-semibold text-slate-900">
+              <span>Total (excluding tax)</span>
+              <span className="tabular-nums">{formatRupiah(total)}</span>
+            </p>
+          )}
+        </section>
+      )}
+
+      {showAddService && (
+        <QuotationAddServiceDialog
+          types={serviceTypes}
+          busy={addingService || busy !== null}
+          onAdd={addService}
+          onClose={() => setShowAddService(false)}
+        />
+      )}
 
       {helperIndex >= 0 && (
         <QuotationPriceHelper

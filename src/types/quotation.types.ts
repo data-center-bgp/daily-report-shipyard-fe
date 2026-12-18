@@ -71,7 +71,10 @@ export interface QuotationRow extends Partial<QuotationHeaderFields> {
 export interface QuotationLine {
   id: number;
   quotation_id: number;
-  work_details_id: number;
+  // A line is a work detail or a general service, never both.
+  work_details_id: number | null;
+  service_type_id: number | null;
+  service_type: { id: number; service_name: string | null } | null;
   description: string;
   quantity: number | null;
   uom: string | null;
@@ -89,6 +92,13 @@ export interface QuotationLine {
     cancelled_at: string | null;
     deleted_at: string | null;
   } | null;
+}
+
+// One entry of the app's general service list (docking, security, ...).
+export interface GeneralServiceType {
+  id: number;
+  service_name: string | null;
+  uom: string | null;
 }
 
 // What PPIC typed into the price calculator for one line. It lives only on the

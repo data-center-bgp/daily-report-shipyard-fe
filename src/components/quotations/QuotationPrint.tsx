@@ -10,7 +10,10 @@ import type { QuotationLine, QuotationRow } from "../../types/quotation.types";
 
 interface QuotationPrintProps {
   quotation: QuotationRow;
-  lines: Pick<QuotationLine, "id" | "description" | "quantity" | "uom" | "unit_price" | "remarks">[];
+  lines: Pick<
+    QuotationLine,
+    "id" | "description" | "quantity" | "uom" | "unit_price" | "remarks" | "service_type_id"
+  >[];
 }
 
 const longDate = (iso: string | null | undefined) => {
@@ -39,7 +42,25 @@ function InfoRow({ label, value }: { label: string; value: string | null | undef
 // signature block (signatories are added by hand on the paper copy).
 const QuotationPrint = forwardRef<HTMLDivElement, QuotationPrintProps>(
   ({ quotation, lines }, ref) => {
+    const workLines = lines.filter((l) => l.service_type_id === null);
+    const serviceLines = lines.filter((l) => l.service_type_id !== null);
     const total = lines.reduce((sum, l) => sum + lineTotal(l.quantity, l.unit_price), 0);
+    const itemRow = (line: QuotationPrintProps["lines"][number], number: number) => (
+      <tr key={line.id}>
+        <td className="qp-center">{number}</td>
+        <td>
+          {line.description}
+          {line.remarks ? <div style={{ fontStyle: "italic" }}>{line.remarks}</div> : null}
+        </td>
+        <td className="qp-num">{formatQuantity(line.quantity)}</td>
+        <td className="qp-center">{line.uom || ""}</td>
+        <td className="qp-num">{line.unit_price === null ? "TBI" : formatRupiah(line.unit_price)}</td>
+        <td className="qp-num">
+          {line.unit_price === null ? "-" : formatRupiah(lineTotal(line.quantity, line.unit_price))}
+        </td>
+      </tr>
+    );
+
     const vessel = quotation.work_order?.vessel;
     const rev = revisionLabel(quotation.revision_no);
 
@@ -67,6 +88,7 @@ const QuotationPrint = forwardRef<HTMLDivElement, QuotationPrintProps>(
           .qp-num { text-align: right; white-space: nowrap; }
           .qp-center { text-align: center; }
           .qp-total td { font-weight: 700; background: #f5f5f5; }
+          .qp-group td { font-weight: 700; background: #eee; }
           .qp-terms { white-space: pre-wrap; margin-top: 4mm; break-inside: avoid; }
           .qp-sign { width: 100%; margin-top: 6mm; break-inside: avoid; }
           .qp-sign td { width: 50%; text-align: center; vertical-align: top; padding: 0 4mm; }
@@ -150,27 +172,18 @@ const QuotationPrint = forwardRef<HTMLDivElement, QuotationPrintProps>(
                     </tr>
                   </thead>
                   <tbody>
-                    {lines.map((line, index) => (
-                      <tr key={line.id}>
-                        <td className="qp-center">{index + 1}</td>
-                        <td>
-                          {line.description}
-                          {line.remarks ? (
-                            <div style={{ fontStyle: "italic" }}>{line.remarks}</div>
-                          ) : null}
-                        </td>
-                        <td className="qp-num">{formatQuantity(line.quantity)}</td>
-                        <td className="qp-center">{line.uom || ""}</td>
-                        <td className="qp-num">
-                          {line.unit_price === null ? "TBI" : formatRupiah(line.unit_price)}
-                        </td>
-                        <td className="qp-num">
-                          {line.unit_price === null
-                            ? "-"
-                            : formatRupiah(lineTotal(line.quantity, line.unit_price))}
-                        </td>
+                    {serviceLines.length > 0 && (
+                      <tr className="qp-group">
+                        <td colSpan={6}>PEKERJAAN</td>
                       </tr>
-                    ))}
+                    )}
+                    {workLines.map((line, index) => itemRow(line, index + 1))}
+                    {serviceLines.length > 0 && (
+                      <tr className="qp-group">
+                        <td colSpan={6}>GENERAL SERVICE</td>
+                      </tr>
+                    )}
+                    {serviceLines.map((line, index) => itemRow(line, workLines.length + index + 1))}
                     <tr className="qp-total">
                       <td colSpan={5} className="qp-center">
                         TOTAL

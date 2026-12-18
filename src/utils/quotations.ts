@@ -122,6 +122,25 @@ export const lineTotal = (
 
 // Units PPIC reaches for when pricing. A quotation line takes any text, so
 // these are only suggestions; the first block matches what work details use.
+// The unit a general service type is counted in, written the way a quotation
+// prints it.
+export const serviceUomText = (uom: string | null | undefined): string => {
+  switch ((uom ?? "").toLowerCase()) {
+    case "day":
+      return "Hari";
+    case "ton":
+      return "Ton";
+    case "kali":
+      return "Kali";
+    case "ls":
+      return "Ls";
+    case "bulan":
+      return "Bulan";
+    default:
+      return "";
+  }
+};
+
 export const QUOTATION_UOM_SUGGESTIONS = [
   "Ls",
   "Unit",
