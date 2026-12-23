@@ -11,8 +11,8 @@ import {
   isTonService,
 } from "../../utils/generalServices";
 import {
+  activeScopeTotals,
   formatScopeTotalQuantity,
-  scopeTotalsByScopeId,
 } from "../../utils/scopeTotals";
 import { linkedBastpWorkOrders } from "../../utils/bastpWorkOrders";
 import { CheckCircle2 } from "lucide-react";
@@ -49,9 +49,7 @@ const InvoicePrint = forwardRef<HTMLDivElement, InvoicePrintProps>(
       );
     };
 
-    const scopeTotals = [
-      ...scopeTotalsByScopeId(invoice.bastp?.bastp_scope_totals).values(),
-    ];
+    const scopeTotals = activeScopeTotals(invoice.bastp?.bastp_scope_totals);
 
     const calculateScopeTotalsTotal = () =>
       scopeTotals.reduce(

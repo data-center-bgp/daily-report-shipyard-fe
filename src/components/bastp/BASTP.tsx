@@ -1,3 +1,4 @@
+import { findInvoiceIdForBastp } from "../../utils/invoiceBastps";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import Pagination from "../common/Pagination";
@@ -313,14 +314,12 @@ export default function BASTP() {
         // 3. If invoice created for this BASTP -> INVOICED
         // Check if there's an invoice with this bastp_id
         if (bastp.status === "READY_FOR_INVOICE") {
-          const { data: invoices, error: invoiceError } = await supabase
-            .from("invoice_details")
-            .select("id")
-            .eq("bastp_id", bastp.id)
-            .is("deleted_at", null)
-            .limit(1);
+          // The BASTP can be one of several on its invoice.
+          const invoiceId = await findInvoiceIdForBastp(bastp.id).catch(
+            () => null,
+          );
 
-          if (!invoiceError && invoices && invoices.length > 0) {
+          if (invoiceId) {
             await supabase
               .from("bastp")
               .update({ status: "INVOICED" })

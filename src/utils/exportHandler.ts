@@ -52,6 +52,8 @@ interface SupabaseBastp {
   date: string;
   status: string;
   invoice_details: SupabaseInvoice[] | null;
+  // The invoice the BASTP is on when it is not the invoice's first BASTP.
+  invoice_bastps: { invoice: SupabaseInvoice | null }[] | null;
 }
 
 interface SupabaseBastpLink {
@@ -272,6 +274,24 @@ const SELECT_VESSEL = (includePpicPrice: boolean, includeFinancial: boolean) => 
             payment_date,
             remarks
             ${includeFinancial ? ", total_price_before, ppn, pph_23, down_payment, total_price_after" : ""}
+          ),
+          invoice_bastps (
+            invoice:invoice_id (
+              id,
+              deleted_at,
+              invoice_number,
+              invoice_date,
+              created_at,
+              faktur_number,
+              due_date,
+              delivery_date,
+              collection_date,
+              receiver_name,
+              payment_status,
+              payment_date,
+              remarks
+              ${includeFinancial ? ", total_price_before, ppn, pph_23, down_payment, total_price_after" : ""}
+            )
           )
         )
       ),
@@ -320,7 +340,16 @@ function buildRows(
       ? live(detail.bastp_work_details).find((l) => l.bastp && !l.bastp.deleted_at)
       : undefined;
     const bastp = link?.bastp ?? null;
-    const invoice = bastp ? live(bastp.invoice_details)[0] : undefined;
+    // An invoice can cover several BASTPs; only its first BASTP is the one
+    // invoice_details.bastp_id points at, so the link table is read as well.
+    const invoice = bastp
+      ? (live(bastp.invoice_details)[0] ??
+        live(
+          (bastp.invoice_bastps || [])
+            .map((link) => link.invoice)
+            .filter((i): i is SupabaseInvoice => !!i),
+        )[0])
+      : undefined;
     const invoiceLine =
       detail && invoice
         ? live(detail.invoice_work_details).find(

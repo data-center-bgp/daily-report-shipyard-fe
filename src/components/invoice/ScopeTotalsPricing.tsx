@@ -10,7 +10,9 @@ interface Props {
   lines: ScopeTotalPrice[];
   locked: boolean;
   formatCurrency: (amount: number) => string;
-  onChange: (workScopeId: number, next: ScopeTotalPrice) => void;
+  onChange: (lineId: number, next: ScopeTotalPrice) => void;
+  // Name the BASTP under each scope when the invoice covers several.
+  showBastp?: boolean;
 }
 
 // Finance prices each work scope that PPIC billed as one total (New Building).
@@ -20,6 +22,7 @@ export default function ScopeTotalsPricing({
   locked,
   formatCurrency,
   onChange,
+  showBastp = false,
 }: Props) {
   return (
     <div className="bg-white rounded-lg shadow">
@@ -62,9 +65,14 @@ export default function ScopeTotalsPricing({
           </thead>
           <tbody className="bg-white divide-y divide-gray-200">
             {lines.map((line) => (
-              <tr key={line.work_scope_id} className="hover:bg-gray-50">
+              <tr key={line.id} className="hover:bg-gray-50">
                 <td className="px-4 py-4 text-sm font-medium text-gray-900">
                   {line.name}
+                  {showBastp && line.bastp_number && (
+                    <div className="text-xs font-normal text-gray-500 mt-1">
+                      BASTP {line.bastp_number}
+                    </div>
+                  )}
                 </td>
                 <td className="px-4 py-4 text-center" data-label="Quantity">
                   <span className="inline-flex items-center px-3 py-1 rounded-full text-sm font-medium bg-blue-100 text-blue-800">
@@ -73,19 +81,19 @@ export default function ScopeTotalsPricing({
                 </td>
                 <td className="px-4 py-4" data-label="Unit price (IDR)">
                   <label
-                    htmlFor={`scope-unit-${line.work_scope_id}`}
+                    htmlFor={`scope-unit-${line.id}`}
                     className="sr-only"
                   >
                     Unit price for {line.name}
                   </label>
                   <input
-                    id={`scope-unit-${line.work_scope_id}`}
+                    id={`scope-unit-${line.id}`}
                     type="text"
                     inputMode="decimal"
                     value={line.unit_text}
                     onChange={(e) =>
                       onChange(
-                        line.work_scope_id,
+                        line.id,
                         scopeUnitPriceChange(line, e.target.value),
                       )
                     }
@@ -97,13 +105,13 @@ export default function ScopeTotalsPricing({
                 </td>
                 <td className="px-4 py-4" data-label="Payment price (IDR)">
                   <label
-                    htmlFor={`scope-total-${line.work_scope_id}`}
+                    htmlFor={`scope-total-${line.id}`}
                     className="sr-only"
                   >
                     Payment price for {line.name}
                   </label>
                   <input
-                    id={`scope-total-${line.work_scope_id}`}
+                    id={`scope-total-${line.id}`}
                     type="text"
                     inputMode="numeric"
                     value={
@@ -111,7 +119,7 @@ export default function ScopeTotalsPricing({
                     }
                     onChange={(e) =>
                       onChange(
-                        line.work_scope_id,
+                        line.id,
                         scopeTotalPriceChange(line, e.target.value),
                       )
                     }

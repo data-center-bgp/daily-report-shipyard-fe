@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { supabase } from "../../lib/supabase";
 import { linkedBastpWorkOrders } from "../../utils/bastpWorkOrders";
+import { mergeBastps } from "../../utils/invoiceBastps";
 import { useAuth } from "../../hooks/useAuth";
 import type { BASTPWithDetails } from "../../types/bastp.types";
 import type { Invoice, InvoiceReturnTarget } from "../../types/invoiceTypes";
@@ -47,6 +48,7 @@ import {
   Wrench,
   DollarSign,
   Ban,
+  Plus,
 } from "lucide-react";
 import LoadingState from "../common/LoadingState";
 
@@ -60,6 +62,8 @@ interface WorkDetailPrice {
 }
 
 interface GeneralServicePrice {
+  // The BASTP the service belongs to; an invoice can cover several.
+  bastp_id: number;
   service_type_id: number;
   // Days for day-based services, tons for ton-based ones (Fresh Water Supply)
   quantity: number;
@@ -75,9 +79,11 @@ interface GeneralServicePrice {
 const toServicePrice = (
   line: InvoiceServiceLine<any>,
   priced: boolean,
+  bastpId: number,
 ): GeneralServicePrice => {
   const ton = serviceUom(line.service) === "ton";
   return {
+    bastp_id: bastpId,
     service_type_id: line.service.service_type_id,
     quantity: line.quantity,
     uom: serviceUom(line.service),
@@ -107,7 +113,7 @@ const dedupeServices = (services: any[]) => {
 // its work details.
 const buildScopeTotalPrices = (
   bastpData:
-    | Pick<BASTPWithDetails, "bastp_work_details" | "bastp_scope_totals">
+    | Pick<BASTPWithDetails, "number" | "bastp_work_details" | "bastp_scope_totals">
     | null
     | undefined,
   priced: boolean,
@@ -118,13 +124,265 @@ const buildScopeTotalPrices = (
     if (scope) nameByScope.set(scope.id, scope.work_scope);
   });
   return [...scopeTotalsByScopeId(bastpData?.bastp_scope_totals).values()].map(
-    (total) =>
-      toScopeTotalPrice(
+    (total) => ({
+      ...toScopeTotalPrice(
         total,
         nameByScope.get(total.work_scope_id) || `Scope ${total.work_scope_id}`,
         priced,
       ),
+      bastp_number: bastpData?.number,
+    }),
   );
+};
+
+// What the BASTP is read with, here and for every BASTP added to the invoice.
+const BASTP_SELECT = `
+  *,
+  vessel:vessel_id (
+    id,
+    name,
+    type,
+    company
+  ),
+  bastp_work_details (
+    id,
+    deleted_at,
+    bastp_id,
+    work_details_id,
+    work_details:work_details_id (
+      id,
+      description,
+      quantity,
+      uom,
+      ppic_price,
+      cancelled_at,
+      pic,
+      location:location_id (
+        id,
+        location
+      ),
+      work_scope:work_scope_id (
+        id,
+        work_scope
+      ),
+      work_order:work_order_id (
+        id,
+        shipyard_wo_number,
+        customer_wo_number,
+        work_type
+      ),
+      material_control (
+        id,
+        material_id,
+        calc_mode,
+        length,
+        width,
+        thickness,
+        area,
+        layers,
+        diameter,
+        density,
+        amount,
+        total_amount,
+        uom,
+        deleted_at,
+        material_list:material_id (
+          id,
+          material,
+          specification,
+          category
+        )
+      )
+    )
+  ),
+  bastp_work_orders (
+    id,
+    deleted_at,
+    work_order:work_order_id (
+      id,
+      shipyard_wo_number,
+      customer_wo_number,
+      work_type
+    )
+  ),
+  bastp_scope_totals (
+    id,
+    bastp_id,
+    work_scope_id,
+    quantity,
+    uom,
+    remarks,
+    unit_price,
+    payment_price,
+    deleted_at
+  ),
+  general_services (
+    id,
+    bastp_id,
+    service_type_id,
+    start_date,
+    close_date,
+    total_days,
+    quantity,
+    unit_price,
+    payment_price,
+    remarks,
+    service_type:service_type_id (
+      id,
+      service_name,
+      display_order,
+      uom
+    )
+  )
+`;
+
+const loadBastp = async (id: number | string): Promise<BASTPWithDetails> => {
+  const { data, error } = await supabase
+    .from("bastp")
+    .select(BASTP_SELECT)
+    .eq("id", id)
+    .is("deleted_at", null)
+    .single();
+  if (error) throw error;
+  const loaded = data as unknown as BASTPWithDetails;
+
+  // Soft-deleted duplicate bastp_work_details rows (from the dedupe
+  // migration, or leftover on BASTPs invoiced before it ran) must be excluded:
+  // otherwise the pricing table renders that work detail twice and its price
+  // gets doubled in the invoice total.
+  loaded.bastp_work_details = (loaded.bastp_work_details || []).filter(
+    (bwd: { deleted_at: string | null }) => !bwd.deleted_at,
+  );
+  // Some BASTPs have leftover duplicate general_services rows for the same
+  // service_type_id (pre-existing data issue) — without this, the price table
+  // renders that service twice and a single price entry gets counted twice.
+  if (loaded.general_services) {
+    loaded.general_services = dedupeServices(loaded.general_services);
+  }
+  return loaded;
+};
+
+// Price rows of one BASTP. `savedLines` are the invoice's saved work detail
+// lines; without them every work detail starts at zero.
+const workPricesFor = (
+  b: BASTPWithDetails,
+  savedLines?: Array<{ work_details_id: number; unit_price: number }> | null,
+): WorkDetailPrice[] =>
+  (b.bastp_work_details || [])
+    .filter((item) => item.work_details_id)
+    .map((item) => {
+      const workDetail = item.work_details;
+      const quantity = workDetail?.quantity || 0;
+      const is_cancelled = !!workDetail?.cancelled_at;
+      // Cancelled work details are always billed at zero, even if a non-zero
+      // price was saved before it was cancelled.
+      const unit_price = is_cancelled
+        ? 0
+        : savedLines?.find((l) => l.work_details_id === item.work_details_id)
+            ?.unit_price || 0;
+      return {
+        work_details_id: item.work_details_id,
+        unit_price,
+        quantity,
+        uom: workDetail?.uom || "",
+        payment_price: unit_price * quantity,
+        is_cancelled,
+      };
+    });
+
+const servicePricesFor = (
+  b: BASTPWithDetails,
+  priced: boolean,
+): GeneralServicePrice[] =>
+  groupServicesForInvoice(b.general_services || []).map((line) =>
+    toServicePrice(line, priced, b.id),
+  );
+
+// What the candidate query returns for each BASTP.
+interface CandidateRow {
+  id: number;
+  number: string;
+  date: string;
+  bastp_work_details: { deleted_at: string | null }[] | null;
+  general_services: { id: number }[] | null;
+}
+
+// A BASTP of the same vessel that could join the invoice.
+interface CandidateBastp {
+  id: number;
+  number: string;
+  date: string;
+  workDetailCount: number;
+  serviceCount: number;
+}
+
+// Frees BASTPs that are no longer on an invoice: back to ready for invoice,
+// with the priced amounts on their general services and scope totals cleared.
+// Those amounts live on rows tied to the BASTP (not a per-invoice snapshot),
+// so without the reset a BASTP that is back to READY_FOR_INVOICE would still
+// show phantom charges from the invoice it left.
+const releaseBastps = async (ids: number[]) => {
+  if (ids.length === 0) return;
+  const { error: bastpError } = await supabase
+    .from("bastp")
+    .update({
+      is_invoiced: false,
+      invoiced_date: null,
+      status: "READY_FOR_INVOICE",
+    })
+    .in("id", ids);
+  if (bastpError) throw bastpError;
+
+  const { error: gsResetError } = await supabase
+    .from("general_services")
+    .update({ unit_price: 0, payment_price: 0 })
+    .in("bastp_id", ids);
+  if (gsResetError) throw gsResetError;
+
+  const { error: scopeResetError } = await supabase
+    .from("bastp_scope_totals")
+    .update({ unit_price: 0, payment_price: 0 })
+    .in("bastp_id", ids);
+  if (scopeResetError) throw scopeResetError;
+};
+
+// Claims BASTPs for an invoice, conditioned on each still being
+// READY_FOR_INVOICE and not yet invoiced: if two people open this page for the
+// same BASTP at once, only the first update actually matches a row, so the
+// second aborts instead of both succeeding and producing two invoices for one
+// BASTP. If one BASTP cannot be claimed, the ones already claimed are freed.
+const claimBastps = async (ids: number[]): Promise<boolean> => {
+  const claimed: number[] = [];
+  for (const id of ids) {
+    const { data, error } = await supabase
+      .from("bastp")
+      .update({
+        is_invoiced: true,
+        invoiced_date: new Date().toISOString(),
+        status: "INVOICED",
+      })
+      .eq("id", id)
+      .eq("status", "READY_FOR_INVOICE")
+      .eq("is_invoiced", false)
+      .select("id")
+      .maybeSingle();
+    if (error || !data) {
+      if (claimed.length > 0) {
+        await supabase
+          .from("bastp")
+          .update({
+            is_invoiced: false,
+            invoiced_date: null,
+            status: "READY_FOR_INVOICE",
+          })
+          .in("id", claimed);
+      }
+      if (error) throw error;
+      return false;
+    }
+    claimed.push(id);
+  }
+  return true;
 };
 
 export default function ManageInvoice() {
@@ -155,7 +413,18 @@ export default function ManageInvoice() {
   // route directly and write.
   const canWrite = canAccess("invoices") && !isReadOnly;
 
-  const [bastp, setBastp] = useState<BASTPWithDetails | null>(null);
+  // Every BASTP on the invoice, the first one first (it is also the invoice's
+  // own bastp_id). One invoice can cover several BASTPs of the same vessel.
+  const [includedBastps, setIncludedBastps] = useState<BASTPWithDetails[]>([]);
+  const bastp = includedBastps[0] ?? null;
+  const mergedBastp = includedBastps.length ? mergeBastps(includedBastps) : null;
+  const allWorkItems = includedBastps.flatMap((b) => b.bastp_work_details || []);
+  // The BASTPs already saved on the invoice (edit mode), to see on save which
+  // were added and which were taken off.
+  const [savedBastpIds, setSavedBastpIds] = useState<number[]>([]);
+  const [candidates, setCandidates] = useState<CandidateBastp[]>([]);
+  const [candidateId, setCandidateId] = useState("");
+  const [addingBastp, setAddingBastp] = useState(false);
   const [existingInvoice, setExistingInvoice] = useState<Invoice | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -206,7 +475,10 @@ export default function ManageInvoice() {
   const [scopeTotalPrices, setScopeTotalPrices] = useState<ScopeTotalPrice[]>(
     [],
   );
-  const billedScopeIds = new Set(scopeTotalPrices.map((s) => s.work_scope_id));
+  // "BASTP:scope" keys: the same scope on two BASTPs is billed separately.
+  const billedScopeKeys = new Set(
+    scopeTotalPrices.map((s) => `${s.bastp_id}:${s.work_scope_id}`),
+  );
 
   // Once an invoice is marked paid, pricing shouldn't silently drift away
   // from the amount actually collected. Keyed off the live checkbox (not the
@@ -290,108 +562,9 @@ export default function ManageInvoice() {
         .select(
           `
           *,
-          bastp:bastp_id (
+          invoice_bastps (
             id,
-            number,
-            date,
-            status,
-            storage_path,
-            bastp_upload_date,
-            form_penawaran_storage_path,
-            form_penawaran_uploaded_at,
-            vessel:vessel_id (
-              id,
-              name,
-              type,
-              company
-            ),
-            bastp_work_details (
-              id,
-              deleted_at,
-              work_details_id,
-              work_details:work_details_id (
-                id,
-                description,
-                quantity,
-                uom,
-                ppic_price,
-                cancelled_at,
-                pic,
-                location:location_id (
-                  id,
-                  location
-                ),
-                work_scope:work_scope_id (
-                  id,
-                  work_scope
-                ),
-                work_order:work_order_id (
-                  id,
-                  shipyard_wo_number,
-                  customer_wo_number,
-                  work_type
-                ),
-                material_control (
-                  id,
-                  material_id,
-                  calc_mode,
-                  length,
-                  width,
-                  thickness,
-                  area,
-                  layers,
-                  diameter,
-                  density,
-                  amount,
-                  total_amount,
-                  uom,
-                  deleted_at,
-                  material_list:material_id (
-                    id,
-                    material,
-                    specification,
-                    category
-                  )
-                )
-              )
-            ),
-            bastp_work_orders (
-              id,
-              deleted_at,
-              work_order:work_order_id (
-                id,
-                shipyard_wo_number,
-                customer_wo_number,
-                work_type
-              )
-            ),
-            bastp_scope_totals (
-              id,
-              work_scope_id,
-              quantity,
-              uom,
-              remarks,
-              unit_price,
-              payment_price,
-              deleted_at
-            ),
-            general_services (
-              id,
-              service_type_id,
-              start_date,
-              close_date,
-              total_days,
-              quantity,
-              unit_price,
-              payment_price,
-              remarks,
-              service_type:service_type_id (
-                id,
-                service_name,
-                display_order,
-                uom
-              )
-            )
+            bastp_id
           ),
           invoice_work_details (
             id,
@@ -421,29 +594,20 @@ export default function ManageInvoice() {
 
       if (fetchError) throw fetchError;
 
-      // Soft-deleted duplicate bastp_work_details rows (from the dedupe
-      // migration, or leftover on BASTPs invoiced before it ran) must be
-      // excluded here too — otherwise the pricing table renders that work
-      // detail twice and its price gets doubled in the invoice total, same
-      // as the bug this caused on the BASTP page itself.
-      if (data.bastp?.bastp_work_details) {
-        data.bastp.bastp_work_details = data.bastp.bastp_work_details.filter(
-          (bwd: { deleted_at: string | null }) => !bwd.deleted_at,
-        );
-      }
-
-      // Some BASTPs have leftover duplicate general_services rows for the
-      // same service_type_id (pre-existing data issue) — without this, the
-      // price table renders that service twice and a single price entry
-      // gets counted twice toward the invoice total.
-      if (data.bastp?.general_services) {
-        data.bastp.general_services = dedupeServices(
-          data.bastp.general_services,
-        );
-      }
+      // An invoice can cover several BASTPs: its own first one (bastp_id),
+      // then the rest of the link table.
+      const linkedIds: number[] = (data.invoice_bastps || []).map(
+        (link: { bastp_id: number }) => link.bastp_id,
+      );
+      const bastpIds: number[] = [
+        data.bastp_id,
+        ...linkedIds.filter((id) => id !== data.bastp_id),
+      ];
+      const loaded = await Promise.all(bastpIds.map((id) => loadBastp(id)));
 
       setExistingInvoice(data);
-      setBastp(data.bastp);
+      setIncludedBastps(loaded);
+      setSavedBastpIds(bastpIds);
 
       // Populate form data
       setFormData({
@@ -470,51 +634,14 @@ export default function ManageInvoice() {
           Number(data.down_payment) > 0 ? String(Number(data.down_payment)) : "",
       });
 
-      // Populate work detail prices
-      const allWorkDetailIds =
-        data.bastp?.bastp_work_details
-          ?.map((item: any) => item.work_details_id)
-          .filter((id: number) => id !== null && id !== undefined) || [];
-
-      const prices: WorkDetailPrice[] = allWorkDetailIds.map(
-        (workDetailId: number) => {
-          const existingPrice = data.invoice_work_details?.find(
-            (item: any) => item.work_details_id === workDetailId,
-          );
-
-          const workDetail = data.bastp?.bastp_work_details?.find(
-            (bwd: any) => bwd.work_details_id === workDetailId,
-          )?.work_details;
-
-          const quantity = workDetail?.quantity || 0;
-          const uom = workDetail?.uom || "";
-          const is_cancelled = !!workDetail?.cancelled_at;
-          // Cancelled work details are always billed at zero, even if a
-          // non-zero price was saved before it was cancelled.
-          const unit_price = is_cancelled
-            ? 0
-            : existingPrice?.unit_price || 0;
-
-          return {
-            work_details_id: workDetailId,
-            unit_price: unit_price,
-            quantity: quantity,
-            uom: uom,
-            payment_price: unit_price * quantity,
-            is_cancelled,
-          };
-        },
+      // Prices of every BASTP on the invoice
+      setWorkDetailPrices(
+        loaded.flatMap((b) => workPricesFor(b, data.invoice_work_details)),
       );
-
-      setWorkDetailPrices(prices);
-
-      // Populate general service prices
-      const servicePrices: GeneralServicePrice[] = groupServicesForInvoice(
-        data.bastp?.general_services || [],
-      ).map((line) => toServicePrice(line, true));
-
-      setGeneralServicePrices(servicePrices);
-      setScopeTotalPrices(buildScopeTotalPrices(data.bastp, true));
+      setGeneralServicePrices(loaded.flatMap((b) => servicePricesFor(b, true)));
+      setScopeTotalPrices(
+        loaded.flatMap((b) => buildScopeTotalPrices(b, true)),
+      );
     } catch (err) {
       console.error("Error fetching invoice:", err);
       setError(err instanceof Error ? err.message : "Failed to load invoice");
@@ -531,109 +658,7 @@ export default function ManageInvoice() {
       setLoading(true);
       setError(null);
 
-      const { data, error: fetchError } = await supabase
-        .from("bastp")
-        .select(
-          `
-        *,
-        vessel:vessel_id (
-          id,
-          name,
-          type,
-          company
-        ),
-        bastp_work_details (
-          id,
-          deleted_at,
-          work_details_id,
-          work_details:work_details_id (
-            id,
-            description,
-            quantity,
-            uom,
-            ppic_price,
-            cancelled_at,
-            pic,
-            location:location_id (
-              id,
-              location
-            ),
-            work_scope:work_scope_id (
-              id,
-              work_scope
-            ),
-            work_order:work_order_id (
-              id,
-              shipyard_wo_number,
-              customer_wo_number,
-              work_type
-            ),
-            material_control (
-              id,
-              material_id,
-              calc_mode,
-              length,
-              width,
-              thickness,
-              area,
-              layers,
-              diameter,
-              density,
-              amount,
-              total_amount,
-              uom,
-              deleted_at,
-              material_list:material_id (
-                id,
-                material,
-                specification,
-                category
-              )
-            )
-          )
-        ),
-        bastp_work_orders (
-          id,
-          deleted_at,
-          work_order:work_order_id (
-            id,
-            shipyard_wo_number,
-            customer_wo_number,
-            work_type
-          )
-        ),
-        bastp_scope_totals (
-          id,
-          work_scope_id,
-          quantity,
-          uom,
-          remarks,
-          unit_price,
-          payment_price,
-          deleted_at
-        ),
-        general_services (
-          id,
-          service_type_id,
-          start_date,
-          close_date,
-          total_days,
-          quantity,
-          remarks,
-          service_type:service_type_id (
-            id,
-            service_name,
-            display_order,
-            uom
-          )
-        )
-      `,
-        )
-        .eq("id", bastpId)
-        .is("deleted_at", null)
-        .single();
-
-      if (fetchError) throw fetchError;
+      const data = await loadBastp(bastpId);
 
       // Check if already invoiced
       if (data.is_invoiced) {
@@ -648,21 +673,7 @@ export default function ManageInvoice() {
         return;
       }
 
-      // Exclude soft-deleted duplicate bastp_work_details rows (see
-      // fetchExistingInvoice for why) before anything below counts them.
-      if (data.bastp_work_details) {
-        data.bastp_work_details = data.bastp_work_details.filter(
-          (bwd: { deleted_at: string | null }) => !bwd.deleted_at,
-        );
-      }
-
-      // Dedupe leftover duplicate general_services rows for the same
-      // service_type_id (see fetchExistingInvoice for why).
-      if (data.general_services) {
-        data.general_services = dedupeServices(data.general_services);
-      }
-
-      setBastp(data);
+      setIncludedBastps([data]);
       // A general-services-only BASTP is invoiced from its services alone.
       if (
         (!data.bastp_work_details || data.bastp_work_details.length === 0) &&
@@ -673,26 +684,9 @@ export default function ManageInvoice() {
         return;
       }
 
-      // Initialize work detail prices with 0
-      const initialPrices: WorkDetailPrice[] =
-        data.bastp_work_details
-          ?.filter((item: any) => item.work_details_id)
-          ?.map((item: any) => ({
-            work_details_id: item.work_details_id,
-            unit_price: 0,
-            quantity: item.work_details?.quantity || 0,
-            uom: item.work_details?.uom || "",
-            payment_price: 0,
-            is_cancelled: !!item.work_details?.cancelled_at,
-          })) || [];
-      setWorkDetailPrices(initialPrices);
-
-      // Initialize general service prices with 0
-      const initialServicePrices: GeneralServicePrice[] =
-        groupServicesForInvoice(data.general_services || []).map((line) =>
-          toServicePrice(line, false),
-        );
-      setGeneralServicePrices(initialServicePrices);
+      // Every price starts at 0
+      setWorkDetailPrices(workPricesFor(data));
+      setGeneralServicePrices(servicePricesFor(data, false));
       setScopeTotalPrices(buildScopeTotalPrices(data, false));
 
       // Pre-fill some fields from BASTP
@@ -737,6 +731,7 @@ export default function ManageInvoice() {
   };
 
   const handleServiceUnitPriceChange = (
+    bastpOfService: number,
     service_type_id: number,
     value: string,
   ) => {
@@ -745,6 +740,7 @@ export default function ManageInvoice() {
 
     setGeneralServicePrices((prev) =>
       prev.map((item) =>
+        item.bastp_id === bastpOfService &&
         item.service_type_id === service_type_id
           ? {
               ...item,
@@ -765,7 +761,7 @@ export default function ManageInvoice() {
   // some services priced from this save and others still stale. A ton-based
   // line (all Fresh Water deliveries) is priced once, then split across its
   // delivery rows by tons, so the rows still add up to the invoice line.
-  const saveServicePrices = async (targetBastpId: number | string | undefined) => {
+  const saveServicePrices = async () => {
     const updates = generalServicePrices.flatMap((service) => {
       if (service.rows) {
         return splitAmountByQuantity(service.unit_price, service.rows).map(
@@ -786,7 +782,7 @@ export default function ManageInvoice() {
             unit_price: service.unit_price,
             payment_price: service.payment_price,
           })
-          .eq("bastp_id", targetBastpId)
+          .eq("bastp_id", service.bastp_id)
           .eq("service_type_id", service.service_type_id),
       ];
     });
@@ -796,11 +792,11 @@ export default function ManageInvoice() {
   };
 
   const handleScopeTotalPriceChange = (
-    workScopeId: number,
+    lineId: number,
     next: ScopeTotalPrice,
   ) => {
     setScopeTotalPrices((prev) =>
-      prev.map((item) => (item.work_scope_id === workScopeId ? next : item)),
+      prev.map((item) => (item.id === lineId ? next : item)),
     );
     if (error && error.includes("billed as one total")) {
       setError(null);
@@ -833,7 +829,11 @@ export default function ManageInvoice() {
     .filter((scope) => scope.payment_price > 0)
     .map((scope) => ({
       scope,
-      count: (bastp?.bastp_work_details || []).filter(
+      // Only the work details of the BASTP the scope total belongs to.
+      count: (
+        includedBastps.find((b) => b.id === scope.bastp_id)
+          ?.bastp_work_details || []
+      ).filter(
         (item) =>
           isScopeTotalWorkType(item.work_details?.work_order?.work_type) &&
           item.work_details?.work_scope?.id === scope.work_scope_id &&
@@ -893,10 +893,126 @@ export default function ManageInvoice() {
 
   // Down payments are for New Building invoices only. An invoice that already
   // carries one keeps the field, so it can still be corrected or cleared.
-  const isNewBuildingInvoice = (bastp?.bastp_work_details || []).some((bwd) =>
+  const isNewBuildingInvoice = allWorkItems.some((bwd) =>
     isScopeTotalWorkType(bwd.work_details?.work_order?.work_type),
   );
   const showDownPayment = isNewBuildingInvoice || calculateDownPayment() > 0;
+
+  // BASTPs of the same vessel that could join this invoice: ready for invoice
+  // and not on another invoice, plus any BASTP taken off this invoice during
+  // this edit (it is only freed once the invoice is saved).
+  const includedKey = includedBastps.map((b) => b.id).join(",");
+  const savedKey = savedBastpIds.join(",");
+  const vesselId = bastp?.vessel_id;
+  useEffect(() => {
+    if (!vesselId) return;
+    let cancelled = false;
+    const included = new Set(includedKey.split(",").filter(Boolean).map(Number));
+    const toCandidate = (b: CandidateRow): CandidateBastp => ({
+      id: b.id,
+      number: b.number,
+      date: b.date,
+      workDetailCount: (b.bastp_work_details || []).filter(
+        (l) => !l.deleted_at,
+      ).length,
+      serviceCount: (b.general_services || []).length,
+    });
+    const fields =
+      "id, number, date, bastp_work_details ( id, deleted_at ), general_services ( id )";
+    (async () => {
+      const [ready, taken] = await Promise.all([
+        supabase
+          .from("bastp")
+          .select(fields)
+          .eq("vessel_id", vesselId)
+          .eq("status", "READY_FOR_INVOICE")
+          .eq("is_invoiced", false)
+          .is("deleted_at", null)
+          .order("date", { ascending: true }),
+        savedKey
+          ? supabase
+              .from("bastp")
+              .select(fields)
+              .in("id", savedKey.split(",").map(Number))
+              .is("deleted_at", null)
+          : Promise.resolve({ data: [], error: null }),
+      ]);
+      if (cancelled || ready.error || taken.error) return;
+      const byId = new Map<number, CandidateBastp>();
+      const rows = [...(ready.data || []), ...(taken.data || [])] as CandidateRow[];
+      rows
+        .filter((b) => !included.has(b.id))
+        .map(toCandidate)
+        // A BASTP with nothing to bill cannot join an invoice.
+        .filter((cand) => cand.workDetailCount + cand.serviceCount > 0)
+        .forEach((cand) => byId.set(cand.id, cand));
+      setCandidates([...byId.values()].sort((a, b) => a.date.localeCompare(b.date)));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [vesselId, includedKey, savedKey]);
+
+  const addBastp = async () => {
+    const id = Number(candidateId);
+    if (!id || !bastp) return;
+    try {
+      setAddingBastp(true);
+      setError(null);
+      const loaded = await loadBastp(id);
+      // A BASTP taken off this invoice earlier in this edit is still on it in
+      // the database, so it is not "ready for invoice" until the save.
+      const wasSaved = savedBastpIds.includes(id);
+      if (
+        !wasSaved &&
+        (loaded.is_invoiced || loaded.status !== "READY_FOR_INVOICE")
+      ) {
+        setError(`BASTP ${loaded.number} is no longer ready for invoice.`);
+        return;
+      }
+      if (loaded.vessel_id !== bastp.vessel_id) {
+        setError("An invoice can only cover BASTPs of the same vessel.");
+        return;
+      }
+      setIncludedBastps((prev) => [...prev, loaded]);
+      setWorkDetailPrices((prev) => [
+        ...prev,
+        ...workPricesFor(
+          loaded,
+          wasSaved ? existingInvoice?.invoice_work_details : undefined,
+        ),
+      ]);
+      setGeneralServicePrices((prev) => [
+        ...prev,
+        ...servicePricesFor(loaded, wasSaved),
+      ]);
+      setScopeTotalPrices((prev) => [
+        ...prev,
+        ...buildScopeTotalPrices(loaded, wasSaved),
+      ]);
+      setCandidateId("");
+    } catch (err) {
+      console.error("Error adding BASTP:", err);
+      setError(err instanceof Error ? err.message : "Failed to add BASTP");
+    } finally {
+      setAddingBastp(false);
+    }
+  };
+
+  const removeBastp = (id: number) => {
+    if (includedBastps.length <= 1) return;
+    const target = includedBastps.find((b) => b.id === id);
+    if (!target) return;
+    const workDetailIds = new Set(
+      (target.bastp_work_details || []).map((item) => item.work_details_id),
+    );
+    setIncludedBastps((prev) => prev.filter((b) => b.id !== id));
+    setWorkDetailPrices((prev) =>
+      prev.filter((p) => !workDetailIds.has(p.work_details_id)),
+    );
+    setGeneralServicePrices((prev) => prev.filter((p) => p.bastp_id !== id));
+    setScopeTotalPrices((prev) => prev.filter((p) => p.bastp_id !== id));
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -985,9 +1101,25 @@ export default function ManageInvoice() {
 
       if (isEditMode && invoiceId) {
         // UPDATE EXISTING INVOICE
+        // BASTPs added to or taken off the invoice since it was loaded. The
+        // added ones are claimed first, so nothing else is written if one of
+        // them was invoiced by someone else in the meantime.
+        const currentIds = includedBastps.map((b) => b.id);
+        const addedIds = currentIds.filter((id) => !savedBastpIds.includes(id));
+        const removedIds = savedBastpIds.filter((id) => !currentIds.includes(id));
+        if (addedIds.length > 0 && !(await claimBastps(addedIds))) {
+          setError(
+            "A BASTP you added is no longer ready for invoice: it was invoiced by someone else just now, or it was reopened for editing. Please refresh and try again.",
+          );
+          setSaving(false);
+          return;
+        }
+
         const { error: invoiceError } = await supabase
           .from("invoice_details")
           .update({
+            // The invoice's first BASTP; moves on if the old first was removed.
+            bastp_id: currentIds[0],
             bastp_collection_date: formData.bastp_collection_date || null,
             invoice_date: formData.invoice_date || null,
             company: formData.company || null,
@@ -1011,6 +1143,27 @@ export default function ManageInvoice() {
           .eq("id", invoiceId);
 
         if (invoiceError) throw invoiceError;
+
+        if (removedIds.length > 0) {
+          const { error: unlinkError } = await supabase
+            .from("invoice_bastps")
+            .delete()
+            .eq("invoice_id", invoiceId)
+            .in("bastp_id", removedIds);
+          if (unlinkError) throw unlinkError;
+          await releaseBastps(removedIds);
+        }
+        if (addedIds.length > 0) {
+          const { error: linkError } = await supabase
+            .from("invoice_bastps")
+            .insert(
+              addedIds.map((id) => ({
+                invoice_id: Number(invoiceId),
+                bastp_id: id,
+              })),
+            );
+          if (linkError) throw linkError;
+        }
 
         // Delete existing work details
         const { error: deleteError } = await supabase
@@ -1044,7 +1197,7 @@ export default function ManageInvoice() {
         // Update general services in BASTP — batched instead of a
         // sequential per-row loop, so a mid-loop failure can't leave some
         // services priced from this save and others still stale.
-        await saveServicePrices(bastp?.id);
+        await saveServicePrices();
         await saveScopeTotalPrices();
 
         // Log the activity for update
@@ -1066,30 +1219,13 @@ export default function ManageInvoice() {
             }),
           1500,
         );
-      } else if (isCreateMode && bastpId) {
+      } else if (isCreateMode && bastp) {
         // CREATE NEW INVOICE
-        // Claim the BASTP before creating the invoice row, conditioned on it
-        // still being READY_FOR_INVOICE/not-yet-invoiced — if two people open
-        // this page for the same BASTP at once, only the first update here
-        // actually matches a row, so the second aborts instead of both
-        // succeeding and producing two invoices for one BASTP.
-        const { data: claimedBastp, error: claimError } = await supabase
-          .from("bastp")
-          .update({
-            is_invoiced: true,
-            invoiced_date: new Date().toISOString(),
-            status: "INVOICED",
-          })
-          .eq("id", bastpId)
-          .eq("status", "READY_FOR_INVOICE")
-          .eq("is_invoiced", false)
-          .select("id")
-          .maybeSingle();
-
-        if (claimError) throw claimError;
-        if (!claimedBastp) {
+        // Claim every BASTP before creating the invoice row (see claimBastps).
+        const bastpIds = includedBastps.map((b) => b.id);
+        if (!(await claimBastps(bastpIds))) {
           setError(
-            "This BASTP is no longer ready for invoice: it was invoiced by someone else just now, or it was reopened for editing. Please refresh and check the BASTP and Invoices lists.",
+            "A BASTP is no longer ready for invoice: it was invoiced by someone else just now, or it was reopened for editing. Please refresh and check the BASTP and Invoices lists.",
           );
           setSaving(false);
           return;
@@ -1098,7 +1234,7 @@ export default function ManageInvoice() {
         const { data: invoiceData, error: invoiceError } = await supabase
           .from("invoice_details")
           .insert({
-            bastp_id: parseInt(bastpId),
+            bastp_id: bastpIds[0],
             user_id: profile.id,
             bastp_collection_date: formData.bastp_collection_date || null,
             invoice_date: formData.invoice_date || null,
@@ -1124,6 +1260,13 @@ export default function ManageInvoice() {
 
         if (invoiceError) throw invoiceError;
 
+        const { error: linkError } = await supabase
+          .from("invoice_bastps")
+          .insert(
+            bastpIds.map((id) => ({ invoice_id: invoiceData.id, bastp_id: id })),
+          );
+        if (linkError) throw linkError;
+
         // Insert work details
         const workDetailsToInsert = workDetailPrices
           // Cancelled items are always included (at zero price) so there's a
@@ -1147,7 +1290,7 @@ export default function ManageInvoice() {
 
         // Update general services in BASTP — batched (see the edit branch
         // above for why a sequential loop isn't used here).
-        await saveServicePrices(bastpId);
+        await saveServicePrices();
         await saveScopeTotalPrices();
 
         // Log the activity for create
@@ -1213,38 +1356,19 @@ export default function ManageInvoice() {
 
       if (deleteError) throw deleteError;
 
-      // Update BASTP back to READY_FOR_INVOICE
-      if (existingInvoice.bastp_id) {
-        const { error: bastpError } = await supabase
-          .from("bastp")
-          .update({
-            is_invoiced: false,
-            invoiced_date: null,
-            status: "READY_FOR_INVOICE",
-          })
-          .eq("id", existingInvoice.bastp_id);
-
-        if (bastpError) throw bastpError;
-
-        // Reset the priced amounts on general_services too — they live
-        // directly on rows tied to the BASTP (not a per-invoice snapshot),
-        // so without this a BASTP that's back to READY_FOR_INVOICE would
-        // still show phantom charges from the invoice that was just deleted.
-        const { error: gsResetError } = await supabase
-          .from("general_services")
-          .update({ unit_price: 0, payment_price: 0 })
-          .eq("bastp_id", existingInvoice.bastp_id);
-
-        if (gsResetError) throw gsResetError;
-
-        // Same for the scope totals: their prices live on the BASTP too.
-        const { error: scopeResetError } = await supabase
-          .from("bastp_scope_totals")
-          .update({ unit_price: 0, payment_price: 0 })
-          .eq("bastp_id", existingInvoice.bastp_id);
-
-        if (scopeResetError) throw scopeResetError;
-      }
+      // Free every BASTP on the invoice: back to ready for invoice, with
+      // their priced amounts cleared (see releaseBastps), and unlink them.
+      const bastpIdsToFree = savedBastpIds.length
+        ? savedBastpIds
+        : existingInvoice.bastp_id
+          ? [existingInvoice.bastp_id]
+          : [];
+      await releaseBastps(bastpIdsToFree);
+      const { error: unlinkError } = await supabase
+        .from("invoice_bastps")
+        .delete()
+        .eq("invoice_id", invoiceId);
+      if (unlinkError) throw unlinkError;
 
       // Log the activity for delete
       await ActivityLogService.logActivity({
@@ -1396,7 +1520,11 @@ export default function ManageInvoice() {
             ? `Update invoice details for ${
                 existingInvoice?.invoice_number || "invoice"
               }`
-            : `Create invoice from BASTP: ${bastp?.number}`}
+            : `Create invoice from BASTP: ${bastp?.number}${
+                includedBastps.length > 1
+                  ? ` and ${includedBastps.length - 1} more`
+                  : ""
+              }`}
         </p>
       </div>
 
@@ -1481,10 +1609,10 @@ export default function ManageInvoice() {
             <p className="font-medium text-blue-900">{bastp?.vessel?.name}</p>
             <p className="text-xs text-blue-700">{bastp?.vessel?.company}</p>
           </div>
-          {linkedBastpWorkOrders(bastp).length > 0 && (
+          {linkedBastpWorkOrders(mergedBastp).length > 0 && (
             <div>
               <p className="text-sm text-blue-600">Work Order</p>
-              {linkedBastpWorkOrders(bastp).map((wo) => (
+              {linkedBastpWorkOrders(mergedBastp).map((wo) => (
                 <p key={wo.id} className="font-medium text-blue-900">
                   {wo.shipyard_wo_number}
                 </p>
@@ -1496,7 +1624,7 @@ export default function ManageInvoice() {
             <p className="font-medium text-blue-900">
               {isEditMode
                 ? existingInvoice?.invoice_work_details?.length || 0
-                : bastp?.bastp_work_details?.length || 0}{" "}
+                : allWorkItems.length}{" "}
               items
             </p>
           </div>
@@ -1557,6 +1685,105 @@ export default function ManageInvoice() {
             )}
           </div>
         </div>
+      </div>
+
+      {/* BASTPs on this invoice: one invoice can cover several BASTPs of the
+          same vessel, priced together below. */}
+      <div className="bg-white rounded-lg shadow p-6 mb-6">
+        <h2 className="text-lg font-semibold text-gray-900">
+          BASTPs on this invoice ({includedBastps.length})
+        </h2>
+        <p className="text-sm text-gray-600 mt-1">
+          One invoice can cover several BASTPs of the same vessel. Their work
+          details, general services and scope totals are priced together below,
+          and tax is worked out once on the combined total.
+        </p>
+        <ul className="mt-4 divide-y divide-gray-100 border border-gray-200 rounded-lg">
+          {includedBastps.map((b) => (
+            <li
+              key={b.id}
+              className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+            >
+              <div className="min-w-0">
+                <p className="font-medium text-gray-900 break-words">
+                  {b.number}
+                </p>
+                <p className="text-xs text-gray-600">
+                  {new Date(b.date).toLocaleDateString("en-GB", {
+                    day: "numeric",
+                    month: "short",
+                    year: "numeric",
+                  })}{" "}
+                  · {(b.bastp_work_details || []).length} work details ·{" "}
+                  {(b.general_services || []).length} general services
+                </p>
+              </div>
+              {includedBastps.length > 1 && canWrite && !pricingLocked && (
+                <button
+                  type="button"
+                  onClick={() => removeBastp(b.id)}
+                  aria-label={`Remove BASTP ${b.number} from this invoice`}
+                  className="inline-flex items-center gap-2 min-h-11 px-4 py-2 border border-red-300 text-red-700 rounded-lg hover:bg-red-50 transition-colors text-sm font-medium cursor-pointer"
+                >
+                  <Trash2 className="w-4 h-4" aria-hidden="true" /> Remove
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+        {canWrite && !pricingLocked && (
+          <div className="mt-4">
+            <label
+              htmlFor="add-bastp"
+              className="block text-sm font-medium text-gray-700 mb-2"
+            >
+              Add another BASTP of {bastp?.vessel?.name || "this vessel"}
+            </label>
+            {candidates.length === 0 ? (
+              <p className="text-sm text-gray-500">
+                No other BASTP of this vessel is ready for invoice.
+              </p>
+            ) : (
+              <div className="flex flex-col sm:flex-row gap-3">
+                <select
+                  id="add-bastp"
+                  value={candidateId}
+                  onChange={(e) => setCandidateId(e.target.value)}
+                  className="min-h-11 flex-1 min-w-0 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent cursor-pointer"
+                >
+                  <option value="">Choose a BASTP</option>
+                  {candidates.map((cand) => (
+                    <option key={cand.id} value={cand.id}>
+                      {cand.number} ·{" "}
+                      {new Date(cand.date).toLocaleDateString("en-GB", {
+                        day: "numeric",
+                        month: "short",
+                        year: "numeric",
+                      })}{" "}
+                      · {cand.workDetailCount} work details
+                      {cand.serviceCount > 0
+                        ? ` · ${cand.serviceCount} general services`
+                        : ""}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={addBastp}
+                  disabled={!candidateId || addingBastp}
+                  className="inline-flex items-center justify-center gap-2 min-h-11 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {addingBastp ? (
+                    <Loader className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Plus className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  {addingBastp ? "Adding..." : "Add BASTP"}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6">
@@ -1769,9 +1996,7 @@ export default function ManageInvoice() {
         </div>
 
         {/* General Services Pricing Section */}
-        {bastp?.general_services &&
-          Array.isArray(bastp.general_services) &&
-          bastp.general_services.length > 0 && (
+        {includedBastps.some((b) => (b.general_services || []).length > 0) && (
             <div className="bg-white rounded-lg shadow">
               <div className="p-6 border-b border-gray-200">
                 <h2 className="text-xl font-semibold text-gray-900 flex items-center gap-2">
@@ -1811,20 +2036,35 @@ export default function ManageInvoice() {
                     </tr>
                   </thead>
                   <tbody className="bg-white divide-y divide-gray-200">
-                    {groupServicesForInvoice(bastp.general_services as any[])
-                      .map((line) => {
+                    {includedBastps
+                      .flatMap((b) =>
+                        groupServicesForInvoice(b.general_services || []).map(
+                          (line) => ({ line, b }),
+                        ),
+                      )
+                      .map(({ line, b }) => {
                         const service = line.service;
                         const isTon = serviceUom(service) === "ton";
                         const priceItem = generalServicePrices.find(
-                          (p) => p.service_type_id === service.service_type_id,
+                          (p) =>
+                            p.bastp_id === b.id &&
+                            p.service_type_id === service.service_type_id,
                         );
 
                         return (
-                          <tr key={line.key} className="hover:bg-gray-50">
+                          <tr
+                            key={`${b.id}-${line.key}`}
+                            className="hover:bg-gray-50"
+                          >
                             <td className="px-4 py-4">
                               <div className="text-sm font-medium text-gray-900">
                                 {service.service_type?.service_name}
                               </div>
+                              {includedBastps.length > 1 && (
+                                <div className="text-xs text-gray-500 mt-0.5">
+                                  BASTP {b.number}
+                                </div>
+                              )}
                               {isTon && (
                                 <ul className="text-xs text-gray-500 mt-1 space-y-0.5">
                                   {line.rows.map((row: any, i: number) => (
@@ -1868,6 +2108,7 @@ export default function ManageInvoice() {
                                 }
                                 onChange={(e) =>
                                   handleServiceUnitPriceChange(
+                                    b.id,
                                     service.service_type_id,
                                     e.target.value,
                                   )
@@ -1884,6 +2125,7 @@ export default function ManageInvoice() {
                                     "",
                                   );
                                   handleServiceUnitPriceChange(
+                                    b.id,
                                     service.service_type_id,
                                     numericValue,
                                   );
@@ -1927,6 +2169,7 @@ export default function ManageInvoice() {
             locked={pricingLocked}
             formatCurrency={formatCurrency}
             onChange={handleScopeTotalPriceChange}
+            showBastp={includedBastps.length > 1}
           />
         )}
 
@@ -1972,9 +2215,8 @@ export default function ManageInvoice() {
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
-                {bastp?.bastp_work_details &&
-                bastp.bastp_work_details.length > 0 ? (
-                  bastp.bastp_work_details.map((item) => {
+                {allWorkItems.length > 0 ? (
+                  allWorkItems.map((item) => {
                     const priceItem = workDetailPrices.find(
                       (p) => p.work_details_id === item.work_details_id,
                     );
@@ -1984,7 +2226,9 @@ export default function ManageInvoice() {
                         item.work_details?.work_order?.work_type,
                       ) &&
                       !!item.work_details?.work_scope &&
-                      billedScopeIds.has(item.work_details.work_scope.id);
+                      billedScopeKeys.has(
+                        `${item.bastp_id}:${item.work_details.work_scope.id}`,
+                      );
                     const materials = (
                       item.work_details?.material_control || []
                     ).filter((mc) => !mc.deleted_at);

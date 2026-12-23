@@ -6,9 +6,10 @@ import { useReactToPrint } from "react-to-print";
 import InvoicePrint from "./InvoicePrint";
 import BastpPrintButton from "../bastp/BastpPrintButton";
 import {
+  activeScopeTotals,
   formatScopeTotalQuantity,
-  scopeTotalsByScopeId,
 } from "../../utils/scopeTotals";
+import { attachInvoiceBastps } from "../../utils/invoiceBastps";
 import { linkedBastpWorkOrders } from "../../utils/bastpWorkOrders";
 import { useAuth } from "../../hooks/useAuth";
 import { ActivityLogService } from "../../services/activityLogService";
@@ -174,6 +175,10 @@ bastp_work_orders (
               )
             )
           ),
+          invoice_bastps (
+            id,
+            bastp_id
+          ),
           invoice_work_details (
             id,
             work_details_id,
@@ -252,6 +257,10 @@ bastp_work_orders (
           },
         );
       }
+
+      // An invoice can cover several BASTPs: `data.bastp` becomes the first
+      // BASTP with the general services and scope totals of all of them.
+      await attachInvoiceBastps(data);
 
       setInvoice(data);
 
@@ -399,9 +408,8 @@ bastp_work_orders (
     );
   };
 
-  const scopeTotals = [
-    ...scopeTotalsByScopeId(invoice?.bastp?.bastp_scope_totals).values(),
-  ];
+  const scopeTotals = activeScopeTotals(invoice?.bastp?.bastp_scope_totals);
+  const multiBastp = (invoice?.bastps?.length ?? 0) > 1;
 
   const calculateScopeTotalsTotal = () =>
     scopeTotals.reduce((sum, total) => sum + (Number(total.payment_price) || 0), 0);
@@ -577,7 +585,7 @@ bastp_work_orders (
             )}
           </div>
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap lg:justify-end [&>*:last-child:nth-child(odd)]:col-span-2 sm:[&>*:last-child:nth-child(odd)]:col-span-1">
-            {invoice.bastp?.id && (
+            {invoice.bastp?.id && !multiBastp && (
               <button
                 onClick={() =>
                   navigate(`/bastp/${invoice.bastp?.id}`, {
@@ -594,14 +602,14 @@ bastp_work_orders (
                 <ExternalLink className="w-4 h-4" /> View Full BASTP
               </button>
             )}
-            {invoice.bastp?.id && (
+            {invoice.bastp?.id && !multiBastp && (
               <BastpPrintButton
                 bastpId={invoice.bastp.id}
                 label="Print BASTP"
                 className={`${actionButton} ${actionNeutral}`}
               />
             )}
-            {invoice.bastp?.storage_path && (
+            {invoice.bastp?.storage_path && !multiBastp && (
               <button
                 onClick={() =>
                   handleViewDocument(
@@ -615,7 +623,7 @@ bastp_work_orders (
                 <FileText className="w-4 h-4" /> View BASTP
               </button>
             )}
-            {invoice.bastp?.form_penawaran_storage_path && (
+            {invoice.bastp?.form_penawaran_storage_path && !multiBastp && (
               <button
                 onClick={() =>
                   handleViewDocument(
@@ -760,6 +768,70 @@ bastp_work_orders (
               )}
             </div>
             <div className="grid grid-cols-2 gap-4">
+              {multiBastp ? (
+                <div className="col-span-2">
+                  <p className="text-sm text-gray-600">
+                    BASTPs on this invoice ({invoice.bastps?.length})
+                  </p>
+                  <ul className="mt-1 divide-y divide-gray-100 border border-gray-200 rounded-lg">
+                    {invoice.bastps?.map((b) => (
+                      <li
+                        key={b.id}
+                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-medium text-gray-900 break-words">
+                            {b.number}
+                          </p>
+                          <p className="text-xs text-gray-600">
+                            {formatDate(b.date)} ·{" "}
+                            {b.status?.replace(/_/g, " ")}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              navigate(`/bastp/${b.id}`, {
+                                state: {
+                                  from: {
+                                    path: `/invoices/${invoice.id}`,
+                                    state: { from },
+                                  },
+                                },
+                              })
+                            }
+                            className={`${actionButton} ${actionNeutral}`}
+                          >
+                            <ExternalLink className="w-4 h-4" /> View
+                          </button>
+                          <BastpPrintButton
+                            bastpId={b.id}
+                            label="Print"
+                            className={`${actionButton} ${actionNeutral}`}
+                          />
+                          {b.storage_path && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleViewDocument(
+                                  b.storage_path,
+                                  "BASTP Document",
+                                )
+                              }
+                              disabled={viewingDocument}
+                              className={`${actionButton} ${actionNeutral}`}
+                            >
+                              <FileText className="w-4 h-4" /> Document
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <>
               <div>
                 <p className="text-sm text-gray-600">BASTP Number</p>
                 <p className="font-medium text-gray-900">
@@ -778,6 +850,8 @@ bastp_work_orders (
                   {invoice.bastp?.status?.replace(/_/g, " ")}
                 </span>
               </div>
+                </>
+              )}
               {/* A BASTP stops at INVOICED; whether the invoice has been paid
                   is tracked on the invoice itself. */}
               <div>

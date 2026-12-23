@@ -32,6 +32,13 @@ export const scopeTotalsByScopeId = (
       .map((t) => [t.work_scope_id, t] as const),
   );
 
+// Active (not deleted) scope totals, in order. Unlike the map above, two lines
+// for the same scope stay two lines: an invoice covering several BASTPs can
+// bill the same scope once on each.
+export const activeScopeTotals = <T extends { deleted_at?: string | null }>(
+  totals: T[] | null | undefined,
+): T[] => (totals || []).filter((t) => !t.deleted_at);
+
 // ── Invoice pricing ─────────────────────────────────────────────────────────
 // Finance prices a scope total either per unit (Rp per Kg) or as one amount.
 // Whichever is typed, the other follows, and the amount stays exact: typing a
@@ -40,6 +47,9 @@ export const scopeTotalsByScopeId = (
 
 export interface ScopeTotalPrice {
   id: number;
+  // The BASTP this scope total belongs to; an invoice can cover several.
+  bastp_id: number;
+  bastp_number?: string;
   work_scope_id: number;
   name: string;
   quantity: number;
@@ -67,6 +77,7 @@ export const toScopeTotalPrice = (
   const payment_price = priced ? Number(total.payment_price) || 0 : 0;
   return {
     id: total.id,
+    bastp_id: total.bastp_id,
     work_scope_id: total.work_scope_id,
     name,
     quantity,

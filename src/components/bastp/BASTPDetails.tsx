@@ -1,3 +1,4 @@
+import { findInvoiceIdForBastp } from "../../utils/invoiceBastps";
 import { useState, useEffect, useCallback, useRef, Fragment } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { returnTargetFrom } from "../../types/navigation";
@@ -264,13 +265,8 @@ export default function BASTPDetails() {
       setBastp(cleanedData);
 
       if (data.status === "INVOICED") {
-        const { data: invoice } = await supabase
-          .from("invoice_details")
-          .select("id")
-          .eq("bastp_id", bastpId)
-          .is("deleted_at", null)
-          .maybeSingle();
-        setInvoiceId(invoice?.id ?? null);
+        // The BASTP can be one of several on its invoice.
+        setInvoiceId(await findInvoiceIdForBastp(bastpId));
       }
     } catch (err) {
       console.error("Error fetching BASTP details:", err);

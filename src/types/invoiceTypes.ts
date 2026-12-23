@@ -38,6 +38,8 @@ export interface InvoiceWorkDetails {
   };
 }
 
+export type InvoiceBastp = NonNullable<Invoice["bastp"]>;
+
 export interface Invoice {
   id: number;
   created_at: string;
@@ -99,6 +101,14 @@ export interface Invoice {
     email: string;
   };
   invoice_work_details?: InvoiceWorkDetails[];
+  // Every BASTP the invoice covers (see utils/invoiceBastps). `bastp` above is
+  // then the first BASTP with the general services, scope totals and work
+  // orders of all of them.
+  invoice_bastps?: Array<{
+    bastp_id: number;
+    bastp?: { id: number; number: string } | null;
+  }> | null;
+  bastps?: InvoiceBastp[];
 }
 
 /**

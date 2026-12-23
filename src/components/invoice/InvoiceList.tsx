@@ -74,6 +74,13 @@ export default function InvoiceList() {
         .select(
           `
           *,
+          invoice_bastps (
+            bastp_id,
+            bastp:bastp_id (
+              id,
+              number
+            )
+          ),
           bastp:bastp_id (
             id,
             number,
@@ -236,6 +243,9 @@ export default function InvoiceList() {
           inv.invoice_number?.toLowerCase().includes(searchLower) ||
           inv.faktur_number?.toLowerCase().includes(searchLower) ||
           inv.bastp?.number?.toLowerCase().includes(searchLower) ||
+          inv.invoice_bastps?.some((link) =>
+            link.bastp?.number?.toLowerCase().includes(searchLower),
+          ) ||
           inv.bastp?.vessel?.name?.toLowerCase().includes(searchLower) ||
           inv.bastp?.vessel?.company?.toLowerCase().includes(searchLower),
       );
@@ -515,6 +525,17 @@ export default function InvoiceList() {
                             <div className="font-medium text-gray-900">
                               {invoice.bastp?.number}
                             </div>
+                            {/* An invoice can cover more than one BASTP */}
+                            {(invoice.invoice_bastps || [])
+                              .filter((link) => link.bastp_id !== invoice.bastp?.id)
+                              .map((link) => (
+                                <div
+                                  key={link.bastp_id}
+                                  className="font-medium text-gray-900"
+                                >
+                                  {link.bastp?.number}
+                                </div>
+                              ))}
                             <div className="text-xs text-gray-500">
                               {invoice.bastp?.vessel?.name}
                             </div>

@@ -12,7 +12,7 @@ import {
   formatMaterialTotal,
 } from "./materialCalculations";
 import { downloadXlsx, loadImage } from "./excelShared";
-import { scopeTotalsByScopeId } from "./scopeTotals";
+import { activeScopeTotals } from "./scopeTotals";
 import { linkedBastpWorkOrders } from "./bastpWorkOrders";
 
 // Same content and order as the printed invoice (InvoicePrint), laid out as
@@ -242,9 +242,7 @@ export async function buildInvoiceWorkbook(
   blank();
 
   // ── Scope totals (New Building scopes billed as one total) ────────────
-  const scopeTotals = [
-    ...scopeTotalsByScopeId(invoice.bastp?.bastp_scope_totals).values(),
-  ];
+  const scopeTotals = activeScopeTotals(invoice.bastp?.bastp_scope_totals);
   if (scopeTotals.length > 0) {
     mergedRow("Work Scope Totals", 1, LAST_COL, { font: { bold: true } });
     tableHeader(
