@@ -2,7 +2,10 @@ import { useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { X } from "lucide-react";
 import { useAuth } from "../../hooks/useAuth";
-import { useDashboardData } from "../../hooks/useDashboardData";
+import {
+  useDashboardData,
+  type WorkDetailRecord,
+} from "../../hooks/useDashboardData";
 import { useQuotationAttention } from "../../hooks/useQuotationAttention";
 import { formatQuotationDate } from "../../utils/quotations";
 import SearchableSelect from "../common/SearchableSelect";
@@ -158,17 +161,18 @@ export default function Dashboard() {
   }, [workDetailRecords, woVesselFilterId, woMonthFilterValue]);
 
   const wd = useMemo(() => {
-    const notInvoiced = filteredWorkDetailRecords.filter(
-      (r) => r.bastpStatus !== "INVOICED",
-    );
-    const invoicedPaid = filteredWorkDetailRecords.filter(
-      (r) => r.bastpStatus === "INVOICED" && r.isPaid,
-    );
-    const invoicedUnpaid = filteredWorkDetailRecords.filter(
-      (r) => r.bastpStatus === "INVOICED" && !r.isPaid,
-    );
-    const sumValue = (list: typeof invoicedPaid) =>
+    const atStage = (status: WorkDetailRecord["bastpStatus"]) =>
+      filteredWorkDetailRecords.filter((r) => r.bastpStatus === status);
+    const invoiced = atStage("INVOICED");
+    const invoicedPaid = invoiced.filter((r) => r.isPaid);
+    const invoicedUnpaid = invoiced.filter((r) => !r.isPaid);
+    const sumValue = (list: WorkDetailRecord[]) =>
       list.reduce((sum, r) => sum + r.invoicedValue, 0);
+    const stage = (label: string, color: string, list: WorkDetailRecord[]) => ({
+      label,
+      color,
+      value: list.length,
+    });
 
     return {
       total: filteredWorkDetailRecords.length,
@@ -177,16 +181,33 @@ export default function Dashboard() {
         .length,
       noProgress: filteredWorkDetailRecords.filter((r) => r.isNoProgress)
         .length,
+      // Finished work that nobody has put into a BASTP yet.
+      completedNotInBastp: atStage(null).filter((r) => r.isCompleted).length,
       missedDeadline: filteredWorkDetailRecords.filter(
         (r) => r.isMissedDeadline,
       ).length,
       onTimeOrEarly: filteredWorkDetailRecords.filter((r) => r.isOnTimeOrEarly)
         .length,
-      notInBastp: notInvoiced.filter((r) => r.bastpStatus === null).length,
-      bastpDraft: notInvoiced.filter((r) => r.bastpStatus === "DRAFT").length,
-      bastpReady: notInvoiced.filter(
-        (r) => r.bastpStatus === "READY_FOR_INVOICE",
-      ).length,
+      stages: [
+        stage("Not made into a BASTP yet", PIPELINE_RAMP[0], atStage(null)),
+        stage(
+          "In a BASTP, awaiting verification",
+          PIPELINE_RAMP[1],
+          atStage("DRAFT"),
+        ),
+        stage(
+          "Verified, not yet ready for invoice",
+          PIPELINE_RAMP[2],
+          atStage("VERIFIED"),
+        ),
+        stage(
+          "Ready for invoice",
+          PIPELINE_RAMP[3],
+          atStage("READY_FOR_INVOICE"),
+        ),
+        stage("Invoiced, unpaid", STATUS.warning, invoicedUnpaid),
+        stage("Invoiced, paid", STATUS.good, invoicedPaid),
+      ],
       invoicedPaid: invoicedPaid.length,
       invoicedUnpaid: invoicedUnpaid.length,
       invoicedPaidValue: sumValue(invoicedPaid),
@@ -596,6 +617,25 @@ export default function Dashboard() {
                 },
               ]}
             />
+            <dl className="rounded-md border border-slate-200 p-4">
+              <dt className="text-sm font-medium text-slate-700">
+                Completed, not in a BASTP yet
+              </dt>
+              <dd
+                className={`mt-1 text-2xl font-bold tabular-nums ${
+                  wd.completedNotInBastp > 0
+                    ? "text-amber-900"
+                    : "text-slate-900"
+                }`}
+              >
+                {wd.completedNotInBastp.toLocaleString()}
+              </dd>
+              <dd className="mt-0.5 text-sm text-slate-600">
+                {wd.completedNotInBastp > 0
+                  ? `Out of ${wd.completed.toLocaleString()} completed work details. These are waiting to be put into a BASTP.`
+                  : "Every completed work detail is already in a BASTP."}
+              </dd>
+            </dl>
             <StackedBar
               title="Deadline performance"
               subtitle={`${(wd.missedDeadline + wd.onTimeOrEarly).toLocaleString()} work details have a judged deadline`}
@@ -625,33 +665,7 @@ export default function Dashboard() {
           <StackedBar
             title="BASTP and invoice stage"
             subtitle={`Every one of ${wd.total.toLocaleString()} work details, in order`}
-            segments={[
-              {
-                label: "Not made into a BASTP yet",
-                value: wd.notInBastp,
-                color: PIPELINE_RAMP[0],
-              },
-              {
-                label: "In a BASTP, awaiting verification",
-                value: wd.bastpDraft,
-                color: PIPELINE_RAMP[1],
-              },
-              {
-                label: "Ready for invoice",
-                value: wd.bastpReady,
-                color: PIPELINE_RAMP[3],
-              },
-              {
-                label: "Invoiced, unpaid",
-                value: wd.invoicedUnpaid,
-                color: STATUS.warning,
-              },
-              {
-                label: "Invoiced, paid",
-                value: wd.invoicedPaid,
-                color: STATUS.good,
-              },
-            ]}
+            segments={wd.stages}
           />
           <dl className="grid gap-px overflow-hidden rounded-md border border-slate-200 bg-slate-200 sm:grid-cols-2">
             <div className="bg-white p-4">
